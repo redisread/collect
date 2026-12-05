@@ -68,7 +68,9 @@ def observe_hid(path, start, synth, idle, report=False, next_synthesis=None):
         return missing('overlapping next XCTest synthesis window')
     if report:
         print(f'HID {path.name} daemon tap before idle wait (ms): {(idle - commands[0][0]) * 1000:.3f}')
-    end = commands[1][0] if len(commands) > 1 else idle + 2
+    end = min(idle, next_synthesis - 1) if next_synthesis is not None else idle
+    if len(commands) > 1:
+        end = min(end, commands[1][0])
     gesture = [(t, msg) for t, msg in records if commands[0][0] <= t < end]
     messages = [msg for _, msg in gesture]
     attached = [(i, m[1]) for i, msg in enumerate(messages)
@@ -156,21 +158,23 @@ def main(case):
     end_ui = re.search(r"testAddSubscriptionIntoFolder]' (failed|passed)", ui_log)
     if end_ui:
         ui_log = ui_log[:end_ui.end()]
-    form = any('Type ' in title and '订阅地址' in title for title in titles) or 'Tap "添加订阅" Button' in titles
     submitted = 'Tap "添加订阅" Button' in titles
+    form = any('Type ' in title and '订阅地址' in title for title in titles) or submitted
     address_failure = any(node.get('nodeType') == 'Test Case Run' and '订阅地址' in node.get('name', '')
                           and node.get('sourceLocation', {}).get('lineNumber') in (48, 49)
                           for node in descendants(details['testRuns'], 'children'))
+    stopped_at_address = (address_failure and len(activities) >= 2 and activities[-1]['title'] == 'Tear Down'
+                          and activities[-2]['title'].startswith('Failed to tap "订阅地址" TextField'))
     def assertion(title):
         if title in titles:
             return 'passed' if ui == 'Passed' else 'lookup observed; pass not established'
-        if ui == 'Failed' and not submitted and address_failure:
+        if ui == 'Failed' and not submitted and stopped_at_address:
             return 'not reached'
         return 'missing activity evidence'
     final = assertion(POSTCONDITION)
     print('Unit host completed before UI:', unit_before)
     print('Launch / automation session observed:', 'Launch com.example.collect' in ui_log, '/', 'Setting up automation session' in ui_log)
-    print('First manage tap / form interaction / submit observed:', bool(tap), '/', form, '/', 'Tap "添加订阅" Button' in titles)
+    print('First manage tap / form interaction / submit observed:', bool(tap), '/', form, '/', submitted)
     new_subscription = assertion('Waiting 8.0s for "选择 新订阅" Button to exist')
     print('New subscription assertion:', new_subscription)
     print('AX hierarchy attachments in activities:', sum(a.get('name', '').startswith('App UI hierarchy')
