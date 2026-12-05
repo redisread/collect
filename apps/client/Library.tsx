@@ -89,7 +89,9 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
         active.set(item);
       }
     } catch (cause) {
-      if (ticket === generation) failed(cause, "加载失败，请刷新重试");
+      if (ticket === generation && target.article && cause instanceof RequestError && cause.status === 404) {
+        go({ ...target, article: "" }, true);
+      } else if (ticket === generation) failed(cause, "加载失败，请刷新重试");
     } finally {
       if (ticket === generation) loading.set(false);
     }

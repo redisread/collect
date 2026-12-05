@@ -1,7 +1,8 @@
 import { Input } from "nsh/base";
 import { Scroll, signal, Text, View } from "nsh";
 import { Action } from "./Action";
-import { api, type Feed, type Folder } from "./api";
+import { api, RequestError, type Feed, type Folder } from "./api";
+import type { ManageTab } from "./navigation";
 import { Opml } from "./Opml";
 
 function Field(props: { label: string; value: string; onChange: (value: string) => void }) {
@@ -9,14 +10,13 @@ function Field(props: { label: string; value: string; onChange: (value: string) 
     onChange={({ value }) => props.onChange(value)} style={{ height: 44, padding: 8, backgroundColor: "#ffffff" }} />;
 }
 
-export function Subscriptions(props: { onBack: () => void }) {
+export function Subscriptions(props: { tab: ManageTab; onTab: (tab: ManageTab) => void; onBack: () => void; onExpired: () => void }) {
   const feeds = signal<Feed[]>([]);
   const folders = signal<Folder[]>([]);
   const selected = signal<string[]>([]);
   const target = signal<string | null>(null);
   const name = signal("");
   const url = signal("");
-  const tab = signal<"feeds" | "folders" | "opml">("feeds");
   const editing = signal("");
   const confirm = signal("");
   const error = signal("");
@@ -37,12 +37,15 @@ export function Subscriptions(props: { onBack: () => void }) {
         confirm.set(""); editing.set(""); name.set("");
         try { await reload(); } catch { error.set("操作已保存，重新加载订阅失败，请刷新"); }
       }
-    } catch (cause) { error.set(cause instanceof Error ? cause.message : "操作失败，请重试"); }
+    } catch (cause) {
+      if (cause instanceof RequestError && cause.status === 401) props.onExpired();
+      else error.set(cause instanceof Error ? cause.message : "操作失败，请重试");
+    }
     finally { busy.set(false); }
   }
   function chooseTab(next: "feeds" | "folders" | "opml") {
     if (busy()) return;
-    tab.set(next); editing.set(""); confirm.set(""); name.set(""); error.set("");
+    props.onTab(next); editing.set(""); confirm.set(""); name.set(""); error.set("");
   }
   function edit(id: string, title: string) {
     if (busy()) return;
@@ -66,7 +69,7 @@ export function Subscriptions(props: { onBack: () => void }) {
     <If when={busy()}><Text>正在处理…</Text></If>
     <If when={!!error()}><Text>{error()}</Text><Action label="刷新管理列表" onPress={() => run(reload, false)} /></If>
     <Scroll style={{ flex: 1 }}><View style={{ gap: 10 }}>
-      <If when={tab() === "feeds"}>
+      <If when={props.tab === "feeds"}>
         <Field label="订阅地址" value={url()} onChange={v => url.set(v)} />
         <Text>目标文件夹：{folders().find(f => f.id === target())?.name ?? "未分类"}</Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
@@ -104,7 +107,7 @@ export function Subscriptions(props: { onBack: () => void }) {
           </If>
         </View>}</Each>
       </If>
-      <If when={tab() === "folders"}>
+      <If when={props.tab === "folders"}>
         <If when={!editing()}>
           <Field label="新文件夹名称" value={name()} onChange={v => name.set(v)} />
           <Action label="创建文件夹" onPress={() => run(() => api.addFolder(name().trim()))} />
@@ -129,7 +132,7 @@ export function Subscriptions(props: { onBack: () => void }) {
           </If>
         </View>}</Each>
       </If>
-      <If when={tab() === "opml"}><Opml onImported={() => run(reload, false)} /></If>
+      <If when={props.tab === "opml"}><Opml onExpired={props.onExpired} onImported={() => run(reload, false)} /></If>
     </View></Scroll>
   </View>;
 }

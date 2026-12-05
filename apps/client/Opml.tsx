@@ -1,16 +1,17 @@
 import { cleanup, Picker, signal, Text, UrlScheme, View } from "nsh";
 import { Link } from "nsh/base";
-import { opmlRequest, readOpmlFile, type ImportJob, type ImportSummary } from "../../frontend/src/lib/opml-import";
+import { OpmlRequestError, opmlRequest, readOpmlFile, type ImportJob, type ImportSummary } from "../../frontend/src/lib/opml-import";
 import { Action } from "./Action";
 
 const labels = { preview: "待确认", running: "导入中", completed: "已完成", ready: "可新增", pending: "待处理", processing: "抓取中", imported: "已新增", skipped: "跳过", failed: "失败" };
 
-export function Opml(props: { onImported: () => void }) {
+export function Opml(props: { onImported: () => void; onExpired: () => void }) {
   const jobs = signal<ImportSummary[]>([]);
   const current = signal<ImportJob | null>(null);
   const error = signal("");
   const busy = signal(false);
   const details = signal(false);
+  let retryId = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
   let alive = true;
@@ -24,11 +25,12 @@ export function Opml(props: { onImported: () => void }) {
     try {
       const job = await action();
       if (ticket !== generation || !job) return;
-      current.set(job);
+      current.set(job); retryId = job.id;
       jobs.update(rows => [job, ...rows.filter(row => row.id !== job.id)].slice(0, 20));
       if (job.status === "completed") props.onImported();
     } catch (cause) {
-      if (ticket === generation) error.set(cause instanceof Error ? cause.message : "导入任务读取失败");
+      if (ticket === generation && cause instanceof OpmlRequestError && cause.status === 401) props.onExpired();
+      else if (ticket === generation) error.set(cause instanceof Error ? cause.message : "导入任务读取失败");
     } finally {
       if (ticket === generation) {
         busy.set(false);
@@ -38,7 +40,12 @@ export function Opml(props: { onImported: () => void }) {
     }
   }
 
-  function show(id: string) { void perform(() => opmlRequest("/jobs/" + encodeURIComponent(id))); }
+  function show(id: string) {
+    if (busy()) return;
+    retryId = id;
+    if (current()?.id !== id) current.set(null);
+    void perform(() => opmlRequest("/jobs/" + encodeURIComponent(id)));
+  }
 
   function history() {
     return perform(async () => {
@@ -53,6 +60,7 @@ export function Opml(props: { onImported: () => void }) {
     return perform(async () => {
       const [picked] = await Picker.pickFiles({ filters: [{ name: "OPML", extensions: ["opml", "xml"] }], maxSize: 2 * 1024 * 1024 });
       if (!alive || !picked) return null;
+      current.set(null); retryId = "";
       if (!picked.file) throw new Error("文件不能超过 2 MB");
       const xml = await readOpmlFile(picked.file);
       if (!alive) return null;
@@ -66,9 +74,10 @@ export function Opml(props: { onImported: () => void }) {
     <Action label="选择 OPML 文件" onPress={preview} />
     <Link href={new URL("/api/opml", UrlScheme.url()!).href} accessibilityLabel="导出 OPML"><Text>导出 OPML</Text></Link>
     <If when={busy()}><Text>正在处理…</Text></If>
-    <If when={!!error()}><Text>{error()}</Text><Action label="重新读取任务" onPress={history} /></If>
+    <If when={!!error()}><Text>{error()}</Text><Action label="重新读取任务" onPress={() => retryId ? show(retryId) : history()} /></If>
     <Each of={jobs()}>{job => <Action label={job().fileName + " · " + labels[job().status]} onPress={() => show(job().id)} />}</Each>
     <If when={!!current()}>
+      <Text style={{ fontWeight: "bold" }}>{current()?.fileName} · {current() ? labels[current()!.status] : ""}</Text>
       <Text>共 {current()?.total} 项，可新增 {current()?.ready}，已新增 {current()?.imported}，跳过 {current()?.skipped}，失败 {current()?.failed}</Text>
       <If when={current()?.status === "preview" && !!current()?.ready}><Action label="确认导入" onPress={() => perform(() => opmlRequest("/jobs/" + encodeURIComponent(current()!.id) + "/confirm", { method: "POST" }))} /></If>
       <Action label={details() ? "收起条目明细" : "查看条目明细"} onPress={() => details.set(!details())} />

@@ -1,7 +1,7 @@
 import { Input } from "nsh/base";
-import { mount, signal, Text, View } from "nsh";
+import { cleanup, mount, signal, UrlScheme, Text, View } from "nsh";
 import { api, RequestError } from "./api";
-import { writeRoute } from "./navigation";
+import { readRoute, writeRoute, type ManageTab } from "./navigation";
 import { Subscriptions } from "./Subscriptions";
 import { Library } from "./Library";
 import { Action } from "./Action";
@@ -13,6 +13,23 @@ function App() {
   const password = signal("");
   const busy = signal(false);
   const error = signal("");
+
+  const manageTab = signal<ManageTab>(readRoute().manage ?? "feeds");
+  function syncScreen() {
+    const tab = readRoute().manage;
+    manageTab.set(tab ?? "feeds");
+    screen.set(tab ? "manage" : "library");
+  }
+  function manage(tab?: ManageTab, replace = false) {
+    writeRoute({ ...readRoute(), manage: tab }, replace);
+    manageTab.set(tab ?? "feeds");
+    screen.set(tab ? "manage" : "library");
+  }
+  cleanup(UrlScheme.on("change", () => {
+    if (screen() === "manage" || screen() === "library") syncScreen();
+  }));
+
+  function expired() { clearSession(); error.set("登录已过期，请重新登录"); }
 
   function clearSession() {
     password.set("");
@@ -39,7 +56,7 @@ function App() {
 
   function restore() {
     void run(async () => {
-      if ((await api.session())?.user) screen.set("library");
+      if ((await api.session())?.user) syncScreen();
       else clearSession();
     }, "无法加载账户或订阅，请重试");
   }
@@ -52,7 +69,7 @@ function App() {
     void run(async () => {
       await api.login(email().trim(), password());
       password.set("");
-      screen.set("library");
+      syncScreen();
     }, "登录或加载订阅失败，请检查账户和网络");
   }
 
@@ -72,10 +89,10 @@ function App() {
       <Action label="登录" onPress={login} />
     </If>
     <If when={screen() === "library"}>
-      <Library onManage={() => screen.set("manage")} onExpired={() => { clearSession(); error.set("登录已过期，请重新登录"); }}
+      <Library onManage={() => manage("feeds")} onExpired={expired}
         onLogout={() => run(async () => { await api.logout(); writeRoute({ feed: "", article: "", subscriptions: false }, true); clearSession(); }, "退出失败，请重试")} />
     </If>
-    <If when={screen() === "manage"}><Subscriptions onBack={() => screen.set("library")} /></If>
+    <If when={screen() === "manage"}><Subscriptions tab={manageTab()} onTab={tab => manage(tab, true)} onBack={() => manage(undefined, true)} onExpired={expired} /></If>
   </View>;
 }
 
