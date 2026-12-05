@@ -1,4 +1,4 @@
-import { cleanup, keymap, Scroll, signal, Text, UrlScheme, View, windowSize } from "nsh";
+import { cleanup, keymap, Scroll, signal, Storage, Text, UrlScheme, View, windowSize } from "nsh";
 import { api, type Article, type Feed, RequestError } from "./api";
 import { Action } from "./Action";
 import { Reader } from "./Reader";
@@ -28,7 +28,15 @@ export function Library(props: { onExpired: () => void; onLogout: () => void }) 
   }
 
   function saveProgress(id: string, value: number) {
-    writes = writes.then(async () => { await api.progress(id, value); }).catch(cause => failed(cause, "阅读进度保存失败"));
+    const key = "collect:pending-progress:" + id;
+    const record = JSON.stringify({ revision: crypto.randomUUID(), value });
+    // Persist before entering the network queue so closing a tab cannot discard its last update.
+    const stored = Storage.setItem(key, record).catch(() => {});
+    writes = writes.then(async () => {
+      await stored;
+      await api.progress(id, value);
+      if (await Storage.getItem(key) === record) await Storage.removeItem(key);
+    }).catch(cause => failed(cause, "阅读进度保存失败"));
     return writes;
   }
 
@@ -55,7 +63,19 @@ export function Library(props: { onExpired: () => void; onLogout: () => void }) 
       if (target.article && (refresh || active()?.id !== target.article)) {
         await writes;
         const item = await api.detail(target.article);
-        if (ticket === generation) active.set(item);
+        if (ticket !== generation) return;
+        // The detail endpoint has confirmed this session can read this article.
+        const pending = await Storage.getItem("collect:pending-progress:" + item.id).catch(() => null);
+        if (ticket !== generation) return;
+        if (pending) {
+          let value: unknown;
+          try { value = JSON.parse(pending).value; } catch { /* Ignore malformed device data. */ }
+          if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 100) {
+            item.readingProgress = value;
+            void saveProgress(item.id, value);
+          }
+        }
+        active.set(item);
       }
     } catch (cause) {
       if (ticket === generation) failed(cause, "加载失败，请刷新重试");

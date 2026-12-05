@@ -13,6 +13,7 @@ export function Reader(props: { article: Article; onBack: () => void; onStar: ()
   let restoredRange = -1;
   let expectedOffset: number | undefined;
   let dirty = false;
+  let saving: Promise<void> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function restorePosition() {
@@ -27,9 +28,10 @@ export function Reader(props: { article: Article; onBack: () => void; onStar: ()
 
   function flush() {
     clearTimeout(timer);
-    if (!dirty) return;
+    if (!dirty) return saving;
     dirty = false;
-    return props.onProgress(id, percent());
+    saving = props.onProgress(id, percent());
+    return saving;
   }
 
   props.registerFlush(flush);
