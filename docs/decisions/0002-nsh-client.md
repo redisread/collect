@@ -18,9 +18,9 @@ bash scripts/preview-nsh-web.sh "$output/Collect"
 
 在另一个终端从仓库根目录运行 `node scripts/seed-nsh-preview.mjs`，使用与预览服务相同的 `PORT`。脚本通过本地注册入口创建唯一测试账号，在预览库填入两条订阅，各含一篇已有提取正文的文章。用它输出的邮箱和固定测试密码 `local-collect-preview` 登录，先确认「全部文章」包含「验收文章」和「对照文章」，再选择「验收订阅」，应仅列出「验收文章」。打开后应看到「这是提取后的全文。」。在正文页点「收藏」后刷新，按钮应显示「取消收藏」；取消后再刷新，按钮应恢复为「收藏」。这里验证的是已提取正文的展示，抓取外部网页属于服务端的另一条流程。
 
-## 统一 Worker 发布候选
+## 统一 Worker Web 发布
 
-运行 `pnpm --filter frontend build:nsh`，再从 `frontend` 运行 `pnpm exec wrangler deploy --dry-run`。生成的 Worker 配置指向 `dist/client` 中的完整 NSH Web 包，保留同源 API、队列、Cron 与公共资源响应头。构建使用 NSH 0.8.1，默认按平台下载并校验官方 CLI 和 Web 运行时；本地可用 `NSH_BIN` 显式选择已安装的同版本工具链。生产 Workers Builds 仍由 `frontend` 的 `build` 命令控制。
+运行 `pnpm --filter frontend build`，再从 `frontend` 运行 `pnpm exec wrangler deploy --dry-run`。Workers Builds 使用相同的默认构建命令。生成的 Worker 配置指向 `dist/client` 中的完整 NSH Web 包，保留同源 API、队列、Cron 与公共资源响应头。构建使用 NSH 0.8.1，默认按平台下载并校验官方 CLI 和 Web 运行时，本地可用 `NSH_BIN` 显式选择同版本工具链。`build:astro` 保留旧站构建。需要恢复线上旧站时，按单 Worker 决策回退到上一稳定版本。
 
 ## 移动端
 

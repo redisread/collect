@@ -19,7 +19,7 @@ Note: the directory may be named `folio`, but the app/package/product name is `c
 
 ```text
 api/          Hono API, D1 schema/migrations, auth, feed sync, routes
-apps/client/  Shared NSH client under development
+apps/client/  NSH Web reader and shared mobile client
 frontend/     Astro Web app, React islands, unified Worker entry/config
 mobile/       Native iPhone app (SwiftUI + SwiftData), Widget extension
 packages/     shared types/config packages
@@ -84,7 +84,7 @@ Unified Worker:
 - Config: `frontend/wrangler.jsonc` (the deployment source of truth)
 - Entrypoint: `frontend/src/worker.ts`
 - `/api/*`: Hono app imported from `api/src/app.ts`
-- Other routes: Astro SSR/SSG, React Islands and Static Assets
+- Web entry: packaged NSH static assets; legacy login, register, settings and translations paths reach the shared client
 - Bindings: `DB`, `COLLECT_KV`, `SESSION`, `COLLECT_R2`, `FEED_SYNC_QUEUE`, `ASSETS`
 - Cron: Feed Queue dispatch every five minutes; digest scan hourly
 - No Durable Objects or Workflows until a concrete realtime/strong-consistency or multi-step durable requirement exists
@@ -108,7 +108,7 @@ CI:
 
 - Migrate the shared NSH client in Web, iPhone, Android order. Its local preview and acceptance criteria are in [the NSH client decision](docs/decisions/0002-nsh-client.md). The Astro and SwiftUI rules below apply to the existing clients.
 
-- Frontend runs through Astro with Cloudflare adapter and React islands.
+- The default build packages the NSH Web reader with the unified Worker. `pnpm --filter frontend build:astro` builds the legacy Astro client.
 - Keep server-rendered pages in `frontend/src/pages/`; client state belongs in small React components.
 - Global styles are in `frontend/src/styles/global.css`.
 - Browser API clients must use same-origin `/api/*`; do not add a public API base URL or credentialed wildcard CORS.
