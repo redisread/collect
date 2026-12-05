@@ -30,13 +30,13 @@ MANAGE = 'Tap "管理订阅" Button'
 POSTCONDITION = 'Checking existence of `"测试目录 · https://example.com/new.xml" StaticText`'
 
 
-def descendants(activities):
+def descendants(activities, children='childActivities'):
     for activity in activities:
         yield activity
-        yield from descendants(activity.get('childActivities', []))
+        yield from descendants(activity.get(children, []), children)
 
 
-def observe_hid(path, start, synth, idle, report=False):
+def observe_hid(path, start, synth, idle, report=False, next_synthesis=None):
     """Match by gesture order and ownership, not by screen coordinates or nearest timestamp."""
     def missing(stage):
         if report:
@@ -62,8 +62,12 @@ def observe_hid(path, start, synth, idle, report=False):
     if report:
         print(f'HID {path.name} records in first-action window: {len(records)}')
     commands = [(t, msg) for t, msg in records if msg.startswith('Synthesizing event with implicit')]
-    if not commands or "'tap display" not in commands[0][1] or not (synth - 1 <= commands[0][0] <= idle + 1):
-        return missing('first daemon tap / activity interval')
+    if not commands or "'tap display" not in commands[0][1] or not (synth - 1 <= commands[0][0] < idle):
+        return missing('first daemon tap before idle wait')
+    if next_synthesis is not None and commands[0][0] >= next_synthesis - 1:
+        return missing('overlapping next XCTest synthesis window')
+    if report:
+        print(f'HID {path.name} daemon tap before idle wait (ms): {(idle - commands[0][0]) * 1000:.3f}')
     end = commands[1][0] if len(commands) > 1 else idle + 2
     gesture = [(t, msg) for t, msg in records if commands[0][0] <= t < end]
     messages = [msg for _, msg in gesture]
@@ -153,12 +157,24 @@ def main(case):
     if end_ui:
         ui_log = ui_log[:end_ui.end()]
     form = any('Type ' in title and '订阅地址' in title for title in titles) or 'Tap "添加订阅" Button' in titles
-    final = 'not reached' if POSTCONDITION not in titles else ('passed' if ui == 'Passed' else 'lookup observed; pass not established')
+    submitted = 'Tap "添加订阅" Button' in titles
+    address_failure = any(node.get('nodeType') == 'Test Case Run' and '订阅地址' in node.get('name', '')
+                          and node.get('sourceLocation', {}).get('lineNumber') in (48, 49)
+                          for node in descendants(details['testRuns'], 'children'))
+    def assertion(title):
+        if title in titles:
+            return 'passed' if ui == 'Passed' else 'lookup observed; pass not established'
+        if ui == 'Failed' and not submitted and address_failure:
+            return 'not reached'
+        return 'missing activity evidence'
+    final = assertion(POSTCONDITION)
     print('Unit host completed before UI:', unit_before)
     print('Launch / automation session observed:', 'Launch com.example.collect' in ui_log, '/', 'Setting up automation session' in ui_log)
     print('First manage tap / form interaction / submit observed:', bool(tap), '/', form, '/', 'Tap "添加订阅" Button' in titles)
-    new_subscription = 'Waiting 8.0s for "选择 新订阅" Button to exist' in titles
-    print('New subscription assertion:', ('passed' if ui == 'Passed' else 'lookup observed; pass not established') if new_subscription else 'not reached')
+    new_subscription = assertion('Waiting 8.0s for "选择 新订阅" Button to exist')
+    print('New subscription assertion:', new_subscription)
+    print('AX hierarchy attachments in activities:', sum(a.get('name', '').startswith('App UI hierarchy')
+          for activity in descendants(activities) for a in activity.get('attachments', [])))
     print('Final subscription/folder assertion:', final)
     page = 'management' if form and ui == 'Passed' else 'unknown'
     print('Targeted XCTest result:', 'passed' if ui == 'Passed' else 'not passed')
@@ -189,7 +205,9 @@ def main(case):
         for i, a in enumerate(children[:-1]):
             if a['title'] == 'Synthesize event' and a == syntheses[0] and children[i+1]['title'].startswith('Wait for com.example.collect to idle'):
                 for filename in ['hid.log', 'hid-persisted.log']:
-                    observed = observe_hid(case / filename, activities[0]['startTime'], a['startTime'], children[i+1]['startTime'], report=True)
+                    next_synthesis = syntheses[1]['startTime'] if len(syntheses) > 1 else None
+                    observed = observe_hid(case / filename, activities[0]['startTime'], a['startTime'],
+                                           children[i+1]['startTime'], report=True, next_synthesis=next_synthesis)
                     if observed:
                         observations[filename] = observed
                         print(f'HID {filename}: {observed.lifecycle}; elapsed ms: {(observed.terminal - observed.down) * 1000:.3f}')
@@ -204,7 +222,7 @@ def main(case):
     obs = observations.get('hid-persisted.log') or observations['hid.log']
     print('Down / terminal UTC:', datetime.utcfromtimestamp(obs.down).isoformat(), '/', datetime.utcfromtimestamp(obs.terminal).isoformat())
     print(f'App-targeted first HID: {obs.lifecycle}; distinct direct-touch states: {len(obs.states)}; skipped path events: {obs.skipped}')
-    if not unit_before or page == 'unknown' or ui not in ('Passed', 'Failed'):
+    if not unit_before or page == 'unknown' or ui not in ('Passed', 'Failed') or 'missing activity evidence' in (final, new_subscription):
         sys.exit('Incomplete unit host or UI observation.')
 
 
