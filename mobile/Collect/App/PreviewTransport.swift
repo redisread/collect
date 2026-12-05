@@ -125,6 +125,8 @@
         folders[index].merge(fields ?? [:]) { _, new in new }
         sequence += 1
         data = folders[index]
+      } else if path.hasPrefix("/api/annotations/article/") {
+        data = [[String: Any]]()
       } else if path == "/api/translate" {
         data = [
           "translatedHtml": "<p>这是翻译后的测试正文。</p>",

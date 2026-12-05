@@ -5,6 +5,32 @@ import Testing
 @testable import Collect
 
 struct SubscriptionManagementTests {
+  @Test @MainActor func sharedManagementRejectsStaleAccountAndUnknownFeed() async throws {
+    let transport = CountingTransport()
+    let container = try ModelContainer(for: Schema(versionedSchema: CollectSchema.self),
+      configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+    let store = LibraryStore(container: container,
+      api: APIClient(baseURL: URL(string:"https://example.test")!, transport: transport), restoreSession:false)
+    store.session = SavedSession(token:"fixture-a", account: Account(id:"a",name:"A",email:"a@example.test"))
+    await store.sync()
+    let services = ReaderServices(store:store,owner:"a")
+    let baseline = await transport.calls()
+    do {
+      _ = try await services.subscription(["operation":"unsubscribe","ids":["unknown"]])
+      Issue.record("Accepted an unknown subscription")
+    } catch is APIError {}
+    store.session = SavedSession(token:"fixture-b", account: Account(id:"b",name:"B",email:"b@example.test"))
+    do {
+      _ = try await services.subscription(["operation":"unsubscribe","ids":["feed"]])
+      Issue.record("Accepted a stale account")
+    } catch is CancellationError {}
+    do {
+      _ = try await services.annotation(["operation":"list","id":"sample"])
+      Issue.record("Read annotations for a stale account")
+    } catch is CancellationError {}
+    #expect(await transport.calls() == baseline)
+  }
+
   @Test @MainActor func unsubscribeUploadsProtectionAndKeepsSavedBody() async throws {
     let container = try ModelContainer(
       for: Schema(versionedSchema: CollectSchema.self),
