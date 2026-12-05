@@ -5,8 +5,8 @@ import { api } from "./api";
 
 const field = { height: 48, paddingHorizontal: 12, backgroundColor: "#ffffff", borderRadius: 8 };
 
-function authParams() {
-  return new URLSearchParams((UrlScheme.url() ?? "").split("#")[1] ?? "");
+function authParams(address = UrlScheme.url() ?? "") {
+  return new URLSearchParams(address.split("#")[1] ?? "");
 }
 
 export function AccountForm(props: { onSignedIn: () => void; onEdit: () => void }) {
@@ -18,13 +18,14 @@ export function AccountForm(props: { onSignedIn: () => void; onEdit: () => void 
   const busy = signal(false);
   const error = signal("");
 
-  function syncMode() {
-    const next = authParams().get("auth") === "register";
+  function syncMode(address?: string) {
+    const next = authParams(address).get("auth") === "register";
     if (next === registering()) return;
     registering.set(next);
     password.set(""); confirmation.set(""); error.set(""); props.onEdit();
   }
-  cleanup(UrlScheme.on("change", syncMode));
+  cleanup(UrlScheme.on("change", event => syncMode(event.url)));
+  cleanup(UrlScheme.on("open", event => syncMode(event.url)));
 
   function switchMode() {
     if (busy()) return;
