@@ -10,6 +10,7 @@ fi
 assets=$(cd "$1" && pwd)
 port=${PORT:-8437}
 preview="$root/.wrangler/nsh-preview"
+state_dir="$preview/state"
 mkdir -p "$preview"
 cd "$root"
 node --input-type=module - "$preview/.env" <<'JS'
@@ -29,7 +30,7 @@ JS
 corepack pnpm --filter frontend build
 cd "$root/frontend"
 config=dist/server/wrangler.json
-corepack pnpm exec wrangler d1 migrations apply DB --local --config "$config" --persist-to "$preview/state"
+corepack pnpm exec wrangler d1 migrations apply DB --local --config "$config" --persist-to "$state_dir"
 exec corepack pnpm exec wrangler dev --local --ip 127.0.0.1 --port "$port" \
-  --config "$config" --assets "$assets" --persist-to "$preview/state" \
+  --config "$config" --assets "$assets" --persist-to "$state_dir" \
   --env-file "$preview/.env" --var "FRONTEND_URL:http://127.0.0.1:$port"

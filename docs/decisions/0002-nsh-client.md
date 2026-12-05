@@ -16,6 +16,8 @@ bash scripts/preview-nsh-web.sh "$output/Collect"
 
 浏览器打开 `http://127.0.0.1:8437`，可用 `PORT` 改端口。脚本构建同一个 Worker，显式使用本地绑定；测试 D1 和本地认证配置保存在当前工作树的 `.wrangler/nsh-preview/`。用合成账号验收。NSH 打包输出包含 `index.html`、JS 和 Wasm，资源与 API 由同一个端口提供。
 
+在另一个终端从仓库根目录运行 `node scripts/seed-nsh-preview.mjs`，使用与预览服务相同的 `PORT`。脚本通过本地注册入口创建唯一测试账号，在预览库填入一条订阅和一篇已有提取正文的文章。用它输出的邮箱和固定测试密码 `local-collect-preview` 登录，选择「验收订阅」并打开「验收文章」，应看到「这是提取后的全文。」。收藏后刷新应仍能看到星标，取消收藏后刷新应恢复。这里验证的是已提取正文的展示，抓取外部网页属于服务端的另一条流程。
+
 ## 移动端
 
 iPhone 接入共享阅读界面时，保留安全会话、离线写入及重放、图片缓存和 Widget 行为，见[原生设计](../ios-native-design.md)和[增量同步](../ios-incremental-sync.md)。项目尚未正式发布，迁移工作量以产品行为和现有测试数据为准。Android 使用同一套阅读与订阅规则，并按平台验证登录、离线、返回和重启恢复。
