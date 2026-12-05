@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
-import { eq, and, desc, asc, sql } from "drizzle-orm";
+import { eq, and, desc, asc, inArray } from "drizzle-orm";
 import { getDb } from "../db";
 import { smartFolders, articles, feeds } from "../db/schema";
 import type { SmartFolderRules, Article } from "../db/schema";
@@ -187,12 +187,7 @@ smartFoldersRoute.get("/:id/articles", async (c) => {
     }
 
     // 获取用户所有文章
-    const userFeeds = await db.select({ id: feeds.id }).from(feeds).where(eq(feeds.userId, userId));
-    if (userFeeds.length === 0) {
-      return c.json({ success: true, data: { articles: [], total: 0, page, pageSize } });
-    }
-
-    const userFeedIds = userFeeds.map((f) => f.id);
+    const userFeeds = db.select({ id: feeds.id }).from(feeds).where(eq(feeds.userId, userId));
 
     const articleList = await db
       .select({
@@ -211,7 +206,7 @@ smartFoldersRoute.get("/:id/articles", async (c) => {
         createdAt: articles.createdAt,
       })
       .from(articles)
-      .where(sql`${articles.feedId} IN (${sql.join(userFeedIds.map((fid) => sql`${fid}`), sql`, `)})`)
+      .where(inArray(articles.feedId, userFeeds))
       .orderBy(desc(articles.publishedAt));
 
     // 实时过滤匹配规则的文章

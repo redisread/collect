@@ -3,6 +3,7 @@ import { Scroll, signal, Text, View } from "nsh";
 import { Action } from "./Action";
 import { api, RequestError, type Feed, type Folder } from "./api";
 import type { ManageTab } from "./navigation";
+import { SmartGroups } from "./SmartGroups";
 import { Opml } from "./Opml";
 
 function Field(props: { label: string; value: string; onChange: (value: string) => void }) {
@@ -47,7 +48,7 @@ export function Subscriptions(props: { tab: ManageTab; onTab: (tab: ManageTab) =
     }
     finally { busy.set(false); }
   }
-  function chooseTab(next: "feeds" | "folders" | "opml") {
+  function chooseTab(next: ManageTab) {
     if (busy()) return;
     props.onTab(next); editing.set(""); confirm.set(""); name.set(""); error.set("");
   }
@@ -68,6 +69,7 @@ export function Subscriptions(props: { tab: ManageTab; onTab: (tab: ManageTab) =
       <Action label="返回阅读器" onPress={() => { if (!busy()) props.onBack(); }} />
       <Action label="订阅" onPress={() => chooseTab("feeds")} />
       <Action label="文件夹" onPress={() => chooseTab("folders")} />
+      <Action label="智能分组" onPress={() => chooseTab("smart")} />
       <Action label="OPML" onPress={() => chooseTab("opml")} />
     </View>
     <If when={busy()}><Text>正在处理…</Text></If>
@@ -136,6 +138,7 @@ export function Subscriptions(props: { tab: ManageTab; onTab: (tab: ManageTab) =
           </If>
         </View>}</Each>
       </If>
+      <If when={props.tab === "smart"}><SmartGroups feeds={feeds()} onExpired={props.onExpired} /></If>
       <If when={props.tab === "opml"}><Opml onExpired={props.onExpired} onImported={() => run(reload, false)} /></If>
     </View></Scroll>
   </View>;

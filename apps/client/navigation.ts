@@ -1,17 +1,21 @@
 import { UrlScheme } from "nsh";
 
-export type ManageTab = "feeds" | "folders" | "opml";
+export type ManageTab = "feeds" | "folders" | "opml" | "smart";
 
-export interface Route { feed: string; article: string; subscriptions: boolean; starred?: boolean; manage?: ManageTab }
+export interface Route { feed: string; article: string; subscriptions: boolean; starred?: boolean; manage?: ManageTab; query?: string; group?: string; folder?: string; searchFilter?: string }
 
 export function readRoute(address = UrlScheme.url() ?? ""): Route {
   const params = new URLSearchParams(address.split("#")[1] ?? "");
   const tab = params.get("manage");
-  return { manage: tab === "feeds" || tab === "folders" || tab === "opml" ? tab : undefined, starred: params.get("filter") === "starred", feed: params.get("feed") ?? "", article: params.get("article") ?? "", subscriptions: params.get("view") === "feeds" };
+  return { query: params.get("q") || undefined, group: params.get("group") || undefined, folder: params.get("folder") || undefined, searchFilter: params.get("status") || undefined, manage: tab === "feeds" || tab === "folders" || tab === "opml" || tab === "smart" ? tab : undefined, starred: params.get("filter") === "starred", feed: params.get("feed") ?? "", article: params.get("article") ?? "", subscriptions: params.get("view") === "feeds" };
 }
 
 export function writeRoute(route: Route, replace = false) {
   const params = new URLSearchParams();
+  if (route.query) params.set("q", route.query);
+  if (route.group) params.set("group", route.group);
+  if (route.folder) params.set("folder", route.folder);
+  if (route.searchFilter) params.set("status", route.searchFilter);
   if (route.manage) params.set("manage", route.manage);
   if (route.starred) params.set("filter", "starred");
   if (route.feed) params.set("feed", route.feed);
