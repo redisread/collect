@@ -22,7 +22,14 @@ const controls = `<aside aria-label="应用安装与更新" style="position:fixe
 <button id="collect-update" hidden>更新并刷新</button><button id="collect-later" hidden>稍后更新</button>
 <span id="collect-pwa-status" role="status"></span></aside>
 <script type="module" src="/collect-pwa.js"></script>`;
-const html = await readFile(path, "utf8");
+const appleMetadata = `<link rel="icon" type="image/svg+xml" href="/collect.svg">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Collect">`;
+let html = await readFile(path, "utf8");
+if (!html.includes('name="apple-mobile-web-app-title"')) {
+  html = html.replace("</head>", appleMetadata + "\n</head>");
+}
 const finalHtml = html.includes('id="collect-install"')
   ? html
   : html.replace('lang="en"', 'lang="zh-CN"').replace("</body>", controls + "</body>");
