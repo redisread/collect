@@ -1,3 +1,4 @@
+import { colorScheme } from "nsh";
 import { Input } from "nsh/base";
 import { Scroll, signal, Text, View } from "nsh";
 import { Action } from "./Action";
@@ -8,7 +9,7 @@ import { Opml } from "./Opml";
 
 function Field(props: { label: string; value: string; onChange: (value: string) => void }) {
   return <Input accessibilityLabel={props.label} placeholder={props.label} value={props.value}
-    onChange={({ value }) => props.onChange(value)} style={{ height: 44, padding: 8, backgroundColor: "#ffffff" }} />;
+    onChange={({ value }) => props.onChange(value)} style={{ height: 44, padding: 8, backgroundColor: colorScheme() === "dark" ? "#272d29" : "#ffffff" }} />;
 }
 
 export function Subscriptions(props: { tab: ManageTab; onTab: (tab: ManageTab) => void; onBack: () => void; onExpired: () => void }) {

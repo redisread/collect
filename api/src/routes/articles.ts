@@ -519,6 +519,7 @@ articlesRoute.get("/search", async (c) => {
 
     const where = and(...conditions);
     const offset = (page - 1) * pageSize;
+    const orderBy = articleOrder(await readArticleOrder(db, userId));
 
     const [articleList, countResult] = await Promise.all([
       db
@@ -539,7 +540,7 @@ articlesRoute.get("/search", async (c) => {
         })
         .from(articles)
         .where(where)
-        .orderBy(desc(articles.publishedAt), desc(articles.id))
+        .orderBy(...orderBy)
         .limit(pageSize)
         .offset(offset),
       db.select({ count: sql<number>`count(*)` }).from(articles).where(where),

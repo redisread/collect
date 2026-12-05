@@ -1,13 +1,16 @@
 import { AccountForm } from "./AccountForm";
-import { cleanup, mount, signal, UrlScheme, Text, View } from "nsh";
+import { cleanup, colorScheme, mount, signal, UrlScheme, Text, View } from "nsh";
 import { api, RequestError } from "./api";
 import { readRoute, writeRoute, type ManageTab } from "./navigation";
 import { Subscriptions } from "./Subscriptions";
+import { Settings } from "./Settings";
+import { restoreAppearance } from "./appearance";
 import { Library } from "./Library";
 import { Action } from "./Action";
 
 function App() {
   const screen = signal<"session" | "login" | "library" | "manage">("session");
+  const lastEmail = signal("");
   const busy = signal(false);
   const error = signal("");
 
@@ -57,20 +60,23 @@ function App() {
     }, "无法加载账户或订阅，请重试");
   }
 
+  void restoreAppearance();
   restore();
-  return <View style={{ flex: 1, padding: 20, gap: 12, backgroundColor: "#f7f8f4" }}>
-    <Text style={{ fontSize: 26, fontWeight: "bold", color: "#244634" }}>Collect</Text>
+  return <View style={{ flex: 1, padding: 20, gap: 12, backgroundColor: colorScheme() === "dark" ? "#171c19" : "#f7f8f4" }}>
+    <Text style={{ fontSize: 26, fontWeight: "bold", color: colorScheme() === "dark" ? "#d8eddd" : "#244634" }}>Collect</Text>
     <If when={busy()}><Text accessibilityLiveRegion="polite">正在加载…</Text></If>
     <If when={!!error()}><Text accessibilityLiveRegion="polite">{error()}</Text></If>
     <If when={screen() === "session" && !busy()}><Action label="重新连接" onPress={restore} /></If>
     <If when={screen() === "login"}>
-      <AccountForm onSignedIn={syncScreen} onEdit={() => error.set("")} />
+      <AccountForm initialEmail={lastEmail()} clearSessionError={() => error.set("")}
+        onSignedIn={email => { lastEmail.set(email); syncScreen(); }} />
     </If>
     <If when={screen() === "library"}>
-      <Library onManage={() => manage("feeds")} onExpired={expired}
+      <Library onSettings={() => manage("settings")} onManage={() => manage("feeds")} onExpired={expired}
         onLogout={() => run(async () => { await api.logout(); writeRoute({ feed: "", article: "", subscriptions: false }, true); clearSession(); }, "退出失败，请重试")} />
     </If>
-    <If when={screen() === "manage"}><Subscriptions tab={manageTab()} onTab={tab => manage(tab, true)} onBack={() => manage(undefined, true)} onExpired={expired} /></If>
+    <If when={screen() === "manage" && manageTab() === "settings"}><Settings onBack={() => manage(undefined, true)} onExpired={expired} /></If>
+    <If when={screen() === "manage" && manageTab() !== "settings"}><Subscriptions tab={manageTab()} onTab={tab => manage(tab, true)} onBack={() => manage(undefined, true)} onExpired={expired} /></If>
   </View>;
 }
 

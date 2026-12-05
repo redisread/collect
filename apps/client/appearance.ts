@@ -1,0 +1,22 @@
+import { setColorScheme, signal, Storage } from "nsh";
+
+type Mode = "system" | "light" | "dark";
+export const appearance = signal<Mode>("system");
+const key = "collect.appearance";
+let revision = 0;
+
+export async function restoreAppearance() {
+  const ticket = revision;
+  const mode = await Storage.getItem(key).catch(() => null);
+  if (ticket !== revision) return;
+  const value = mode === "dark" || mode === "light" ? mode : "system";
+  setColorScheme(value);
+  appearance.set(value);
+}
+
+export async function saveAppearance(mode: Mode) {
+  revision++;
+  await Storage.setItem(key, mode);
+  setColorScheme(mode);
+  appearance.set(mode);
+}
