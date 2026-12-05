@@ -6,6 +6,10 @@ export interface Article {
   title: string;
   readingProgress?: number | null;
   isStarred: boolean;
+  feedId: string;
+  isRead: boolean;
+  isReadLater: boolean;
+  url: string;
   content?: string | null;
   contentText?: string | null;
   summary?: string | null;
@@ -55,13 +59,13 @@ async function request<T>(path: string, method = "GET", data?: object, keepalive
   return await response.json() as T;
 }
 
-async function data<T>(path: string, method = "GET", payload?: object, keepalive = false, account?: string) {
+export async function data<T>(path: string, method = "GET", payload?: object, keepalive = false, account?: string) {
   const result = await request<{success: boolean; data: T}>(path, method, payload, keepalive, account);
   if (!result.success) throw new Error("请求失败");
   return result.data;
 }
 
-export interface Preferences { articleSortOrder: "asc" | "desc"; articleRetentionDays: number }
+export interface Preferences { articleSortOrder: "asc" | "desc"; articleRetentionDays: number; translationTargetLanguage: string }
 export interface Profile { id: string; name: string; email: string; image: string | null }
 export interface RetentionPreview { days: number; previousDays: number; count: number }
 
@@ -113,13 +117,8 @@ export const api = {
   createAnnotation: (articleId: string, type: Annotation["type"], content: string, textRange: TextAnchor) =>
     data<Annotation>("annotations", "POST", { articleId, type, content, textRange }),
   deleteAnnotation: (id: string) => data<{ id: string }>("annotations/" + encodeURIComponent(id), "DELETE"),
-  translate: async (articleId: string, content: string) => {
-    const settings = await data<{ translationTargetLanguage: string }>("settings");
-    return data<{ bilingualHtml: string; targetLang: string }>("translate", "POST", {
-      articleId, content, targetLang: settings.translationTargetLanguage,
-    });
-  },
   detail: (id: string) => data<Article>("articles/" + encodeURIComponent(id)),
   progress: (id: string, progress: number) => data<Article>("articles/" + encodeURIComponent(id) + "/progress", "PUT", { progress }, true),
-  star: (article: Article) => data<Article>("articles/" + encodeURIComponent(article.id), "PUT", { isStarred: !article.isStarred }),
+  flag: (article: Article, field: "isRead" | "isStarred" | "isReadLater") => data<Article>("articles/" + encodeURIComponent(article.id), "PUT", { [field]: !article[field] }),
+  extract: (id: string) => data<Pick<Article,"content">>("articles/" + encodeURIComponent(id) + "/extract", "POST", {}),
 };

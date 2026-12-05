@@ -1,5 +1,7 @@
 import { cleanup, keymap, Scroll, signal, Storage, Text, UrlScheme, View, windowSize } from "nsh";
 import { api, type Article, type Feed, type Folder, type SmartGroup, RequestError } from "./api";
+import { ArticleRow } from "./ArticleRow";
+import { openUrl, PanResponder, type ViewRef } from "nsh";
 import { Action } from "./Action";
 import { SearchForm } from "./SearchForm";
 import { Reader } from "./Reader";
@@ -20,7 +22,42 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   let generation = 0;
   let loadedFeed: string | undefined;
   let page = 1;
+  const help = signal(false), dragging = signal("");
+  const dropZones = new Map<string, ViewRef>();
+  let sidebarFocus: ViewRef | undefined;
+  let pendingDetailFocus = "";
+  let detailFocus: ViewRef | undefined;
+  const rowFocus = new Map<string,ViewRef>();
+  function column(index: number) {
+    if (index === 1) {
+      if (!wide()) go({...route(),article:"",subscriptions:true});
+      sidebarFocus?.focus();
+    } else if (index === 2) {
+      if (!wide()) list();
+      rowFocus.get(active()?.id ?? articles()[0]?.id)?.focus();
+    } else if (active()) detailFocus?.focus();
+    else if (articles()[0]) { pendingDetailFocus = articles()[0].id; open(pendingDetailFocus); }
+  }
   let savingStar = false;
+  function feedGesture(id: string) {
+    return PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) + Math.abs(g.dx) > 10,
+      onPanResponderGrant: () => dragging.set(id),
+      onPanResponderTerminate: () => dragging.set(""),
+      onPanResponderRelease: async (_, g) => {
+        try {
+          for (const [folder, ref] of dropZones) {
+            const rect = await ref.measure();
+            if (!rect || !alive) continue;
+            const {x,y} = rect.pagePosition;
+            if (g.moveX < x || g.moveY < y || g.moveX > x + rect.bounds.size.width || g.moveY > y + rect.bounds.size.height) continue;
+            await api.moveFeeds([id], folder || null); if (alive) await refresh(); break;
+          }
+        } catch (cause) { failed(cause,"移动订阅失败"); }
+        finally { dragging.set(""); }
+      },
+    }).panHandlers;
+  }
   let writes = Promise.resolve();
   let alive = true;
   let flushReader: (() => void) | undefined;
@@ -60,6 +97,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   async function show(target: Route, refresh = false) {
     const returningToUnread = !!route().article && !target.article && target.searchFilter === "unread";
     const ticket = ++generation;
+    if (pendingDetailFocus !== target.article) pendingDetailFocus = "";
     route.set(target);
     if (active()?.id !== target.article) {
       flushReader?.();
@@ -67,7 +105,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     }
     const scope = JSON.stringify([target.feed, !!target.starred, target.query, target.group, target.folder, target.searchFilter]);
     const loadList = refresh || returningToUnread || loadedFeed !== scope;
-    if (loadedFeed !== scope) { articles.set([]); total.set(0); loadedFeed = undefined; }
+    if (loadedFeed !== scope) { rowFocus.clear(); articles.set([]); total.set(0); loadedFeed = undefined; }
     loading.set(true);
     error.set("");
     try {
@@ -91,6 +129,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
           void saveProgress(item.id, pending.value, pending.keys);
         }
         active.set(item);
+        articles.update(rows=>rows.map(row=>row.id===item.id ? {...row,isRead:item.isRead} : row));
         if (target.searchFilter === "unread") {
           const result = await api.list(target, 1);
           if (ticket !== generation) return;
@@ -135,17 +174,53 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     }
   }
 
-  async function star() {
-    const item = active();
+  async function flag(field: "isRead" | "isStarred" | "isReadLater", item = active()) {
     if (!item || savingStar) return;
     savingStar = true;
     try {
-      const saved = await api.star(item);
+      const saved = await api.flag(item, field);
+      if (!alive) return;
       if (active()?.id === saved.id) active.set(saved);
       articles.update(rows => rows.map(row => row.id === saved.id ? saved : row));
-      if (route().starred || route().searchFilter === "starred") await show(route(), true);
-    } catch (cause) { failed(cause, "收藏状态保存失败"); }
+      if (route().starred || route().searchFilter) {
+        const ticket = generation;
+        const result = await api.list(route(), 1);
+        if (ticket === generation) { articles.set(result.articles); total.set(result.total); page = 1; }
+      }
+    } catch (cause) { failed(cause, "文章状态保存失败"); }
     finally { savingStar = false; }
+  }
+  async function extract() {
+    const item = active();
+    if (!item || loading()) return;
+    const ticket = generation;
+    loading.set(true); error.set("");
+    try {
+      const extracted = await api.extract(item.id);
+      if (ticket === generation && active()?.id === item.id) active.set({ ...active()!, content: extracted.content });
+    } catch (cause) { if (ticket === generation) failed(cause, "正文提取失败"); }
+    finally { if (ticket === generation) loading.set(false); }
+  }
+  async function autoExtract() {
+    const feed = feeds().find(f => f.id === active()?.feedId);
+    if (!feed || feed.autoExtract) return;
+    try {
+      const saved = await api.updateFeed(feed.id, {autoExtract:true});
+      if (alive) feeds.update(items=>items.map(item=>item.id===saved.id ? saved : item));
+    } catch (cause) { failed(cause,"自动提取设置保存失败"); }
+  }
+  function original() {
+    const url = active()?.url;
+    if (url && /^https?:\/\//i.test(url)) void openUrl(url);
+  }
+  async function edge(last: boolean) {
+    const ticket = generation;
+    while (last && articles().length < total() && !loading()) {
+      const before = articles().length; await more();
+      if (ticket !== generation || before === articles().length) return;
+    }
+    const item = articles().at(last ? -1 : 0);
+    if (item) open(item.id);
   }
 
   async function refresh() {
@@ -187,15 +262,22 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   cleanup(UrlScheme.on("change", address => { void show(readRoute(address.url)); }));
   cleanup(keymap.bind("j", () => step(1)));
   cleanup(keymap.bind("k", () => step(-1)));
-  cleanup(keymap.bind("s", () => { if (!searching()) void star(); }));
+  cleanup(keymap.bind("s", () => { if (!searching()) void flag("isStarred"); }));
+  for (const [key, action] of [
+    ["m", () => flag("isRead")], ["l", () => flag("isReadLater")], ["o",original], ["e",extract],
+    ["r",refresh], ["shift+6",()=>edge(false)], ["shift+4",()=>edge(true)],
+    ["shift+/",()=>help.set(!help())],
+    ["1",()=>column(1)], ["2",()=>column(2)], ["3",()=>column(3)],
+  ] as const) cleanup(keymap.bind(key, () => { if (!searching()) void action(); }));
   cleanup(keymap.bind("/", () => searching.set(true)));
-  cleanup(keymap.bind("escape", () => searching() ? searching.set(false) : list()));
+  cleanup(keymap.bind("escape", () => help() ? help.set(false) : searching() ? searching.set(false) : list()));
   cleanup(() => { alive = false; generation++; });
   void refresh();
 
   return <View style={{ flex: 1, gap: 8 }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       <Action label="搜索文章" onPress={() => searching.set(!searching())} />
+      <Action label="快捷键" onPress={()=>help.set(!help())} />
       <Action label="刷新" onPress={refresh} />
       <Action label="管理订阅" onPress={async () => { flushReader?.(); await writes; props.onManage(); }} />
       <Action label="个人设置" onPress={async () => { flushReader?.(); await writes; props.onSettings(); }} />
@@ -204,6 +286,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
         <Action label="选择订阅" onPress={() => go({ ...route(), article: "", subscriptions: true })} />
       </If>
     </View>
+    <If when={help()}><Text>J / K 上下篇，^ / $ 第一篇或末篇，gg / G 正文顶部或底部，M 已读，S 收藏，L 稍后读，O 原文，E 提取，T 翻译，V 切换原文、译文和双语，R 刷新，/ 搜索，1 / 2 / 3 切换栏，Esc 返回，? 帮助。</Text></If>
     <If when={searching()}><SearchForm route={route()} feeds={feeds()} folders={folders()} onSearch={next => {
       searching.set(false); go(next);
     }} onCancel={() => searching.set(false)} /></If>
@@ -213,31 +296,33 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
         <View style={{ width: wide() ? 186 : "100%", gap: 8 }}>
           <Text style={{ fontWeight: "bold" }}>订阅</Text>
           <Scroll style={{ flex: 1 }}><View style={{ gap: 6 }}>
-            <Action label="全部文章" onPress={() => list("", false)} />
+            <Action onRef={ref=>{sidebarFocus=ref;}} label="全部文章" onPress={() => list("", false)} />
+            <Action label="稍后读" onPress={()=>go({feed:"",article:"",subscriptions:false,searchFilter:"read_later"})} />
             <Action label="我的收藏" onPress={() => list("", true)} />
             <Each of={groups()}>{group => <Action label={group().name} onPress={() => go({ group: group().id, feed: "", article: "", subscriptions: false })} />}</Each>
             <Each of={folders()}>{folder => <View style={{ gap: 4 }}>
-              <Text style={{ fontWeight: "bold" }}>{folder().name}</Text>
-              <Each of={feeds().filter(feed => feed.folderId === folder().id)}>{feed => <Action label={feed().title} onPress={() => list(feed().id, false)} />}</Each>
+              <View ref={ref=>dropZones.set(folder().id,ref)} style={{padding:5}}><Text style={{ fontWeight: "bold" }}>{folder().name}</Text></View>
+              <Each of={feeds().filter(feed => feed.folderId === folder().id)}>{feed => <View {...feedGesture(feed().id)}><Action label={feed().title} onPress={() => { if (!dragging()) list(feed().id, false); }} /></View>}</Each>
             </View>}</Each>
-            <Each of={feeds().filter(feed => !feed.folderId)}>{feed => <Action label={feed().title} onPress={() => list(feed().id, false)} />}</Each>
+            <View ref={ref=>dropZones.set("",ref)} style={{padding:5}}><Text>未分类</Text></View>
+            <Each of={feeds().filter(feed => !feed.folderId)}>{feed => <View {...feedGesture(feed().id)}><Action label={feed().title} onPress={() => { if (!dragging()) list(feed().id, false); }} /></View>}</Each>
           </View></Scroll>
         </View>
       </If>
       <If when={wide() || (!route().article && !route().subscriptions)}>
         <View style={{ width: wide() ? Math.min(330, windowSize().width * 0.27) : "100%", gap: 8 }}>
-          <Text style={{ fontWeight: "bold" }}>{route().query ? "搜索：" + route().query : route().group ? groups().find(g => g.id === route().group)?.name ?? "智能分组" : route().starred ? "我的收藏" : feeds().find(f => f.id === route().feed)?.title ?? "全部文章"}</Text>
+          <Text style={{ fontWeight: "bold" }}>{route().query ? "搜索：" + route().query : route().group ? groups().find(g => g.id === route().group)?.name ?? "智能分组" : route().searchFilter === "read_later" ? "稍后读" : route().starred ? "我的收藏" : feeds().find(f => f.id === route().feed)?.title ?? "全部文章"}</Text>
           <Scroll style={{ flex: 1 }}><View style={{ gap: 6 }}>
             <If when={!loading() && !error() && !articles().length}><Text>暂无文章</Text></If>
-            <Each of={articles()}>{row => <Action label={(row().isStarred ? "★ " : "") + row().title} onPress={() => open(row().id)} />}</Each>
+            <Each of={articles()}>{row => <ArticleRow onRef={ref=>rowFocus.set(row().id,ref)} article={row()} onFlag={field=>flag(field,row())} onOpen={() => open(row().id)} />}</Each>
             <If when={articles().length < total()}><Action label="加载更多" onPress={more} /></If>
           </View></Scroll>
         </View>
       </If>
       <If when={wide() || !!route().article}>
         <View style={{ flex: 1, gap: 8 }}>
-          <Each of={active() ? [active()!] : []} key={item => item.id}>{item =>
-            <Reader article={item()} onStar={star} onBack={() => list()} onProgress={saveProgress} registerFlush={flush => { flushReader = flush; }} />
+          <Each of={active() ? [active()!] : []} key={item => item.id + ":" + (item.content ?? "")}>{item =>
+            <Reader onRef={ref=>{detailFocus=ref; if (pendingDetailFocus === item().id) { pendingDetailFocus=""; ref.focus(); }}} feed={feeds().find(f=>f.id===item().feedId)} onAutoExtract={autoExtract} article={item()} onStar={()=>flag("isStarred")} onRead={()=>flag("isRead")} onLater={()=>flag("isReadLater")} onOriginal={original} onExtract={extract} onBack={() => list()} onProgress={saveProgress} registerFlush={flush => { flushReader = flush; }} />
           }</Each>
           <If when={!active()}>
             <Text>{loading() ? "正在加载…" : route().article ? "无法打开文章" : "选择文章开始阅读"}</Text>

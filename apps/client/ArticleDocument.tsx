@@ -1,8 +1,10 @@
 import { colorScheme } from "nsh";
-import { cleanup, computed, Scroll, signal, Text, View, type JSX } from "nsh";
+import { keymap, cleanup, computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Input, TextView, type TextViewSelectionEvent } from "nsh/base";
+import { translateInBrowser } from "../../frontend/src/lib/translate-browser";
+import { translateArticle, type Output } from "./translation";
 import { Action } from "./Action";
-import { api, type Annotation, type Article, type TextAnchor } from "./api";
+import { api, data, type Annotation, type Article, type TextAnchor } from "./api";
 import { anchorOf, escapedHtml, selectionResolver, markedDocument } from "./marks";
 
 export function ArticleDocument(props: { article: Article; renderBody: (body: JSX.Element) => JSX.Element }) {
@@ -12,17 +14,23 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
   const note = signal("");
   const compose = signal(false);
   const busy = signal(false);
+  const progress = signal("");
+  const pausing = signal(false);
   const translating = signal(false);
-  const bilingual = signal(false);
-  const translation = signal<{ bilingualHtml: string; targetLang: string } | null>(null);
+  const view = signal<"original" | "both" | "translated">("original");
+  const translation = signal<Output | null>(null);
+  const extracted = signal("");
+  const fallback = signal<{account: string; language: string} | null>(null);
+  const summaryAllowed = signal(false);
+  let controller: AbortController | undefined;
   const message = signal("");
   const listError = signal(false);
   let alive = true;
-  cleanup(() => { alive = false; });
+  cleanup(() => { alive = false; controller?.abort(); });
   const articleId = props.article.id;
-  const html = computed(() => props.article.content || escapedHtml(props.article.contentText || props.article.summary || "暂无正文"));
-  const source = () => bilingual() ? translation()?.targetLang ?? "translation" : "original";
-  const document = computed(() => TextView.parseHtml(bilingual() ? translation()!.bilingualHtml : html()));
+  const html = computed(() => extracted() || props.article.content || escapedHtml(props.article.contentText || props.article.summary || "暂无正文"));
+  const source = () => view() === "original" ? "original" : (view() === "translated" ? "translated:" : "") + translation()!.targetLang;
+  const document = computed(() => TextView.parseHtml(view() === "both" ? translation()!.bilingualHtml : view() === "translated" ? translation()!.translatedHtml : html()));
   const plain = computed(() => TextView.plainText(document()));
   const resolveSelection = computed(() => selectionResolver(document(), plain()));
   const marked = computed(() => markedDocument(document(), plain(), items(), source()));
@@ -70,29 +78,63 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
     finally { if (alive) busy.set(false); }
   }
 
-  async function toggleTranslation() {
-    if (translating() || compose()) return;
-    resetSelection(); message.set("");
-    if (bilingual()) { bilingual.set(false); return; }
-    if (translation()) { bilingual.set(true); return; }
-    translating.set(true);
-    try {
-      const result = await api.translate(articleId, html());
-      if (!result.bilingualHtml) throw new Error("empty translation");
-      if (alive) {
-        // The Worker adds translation-text spans. NSH needs an explicit break in place of the Web stylesheet.
-        translation.set({ ...result, bilingualHtml: result.bilingualHtml.replaceAll(
-          '<span class="translation-text"', '<br><span style="color:#52675b" class="translation-text"',
-        ) });
-        if (!selection() && !compose()) bilingual.set(true);
-      }
-    } catch { if (alive) message.set("翻译失败，请重试"); }
-    finally { if (alive) translating.set(false); }
+  function switchView(next: "original" | "both" | "translated") {
+    if (compose() || !translation()) return;
+    resetSelection(); view.set(next);
   }
 
+  async function toggleTranslation(browser = false, summary = false) {
+    if (translating() || compose()) return;
+    resetSelection(); message.set("");
+    if (translation()) { switchView(view() === "original" ? "both" : "original"); return; }
+    translating.set(true);
+    const request = new AbortController();
+    controller = request;
+    const current = () => alive && !request.signal.aborted;
+    try {
+      if (!props.article.content && !props.article.contentText && !extracted() && !summary && !browser) {
+        try {
+          const item = await api.extract(articleId);
+          if (!current()) return;
+          if (!item.content) throw new Error("未提取到正文");
+          extracted.set(item.content); summaryAllowed.set(false);
+        } catch (error) {
+          if (current()) summaryAllowed.set(!!props.article.summary);
+          throw error;
+        }
+      }
+      let result: Output | null;
+      const retry = fallback();
+      if (browser && retry) {
+        const value = await translateInBrowser(html(), retry.language, request.signal);
+        if (!current()) return;
+        result = value;
+        await data("translations/history","POST",{articleId,targetLang:retry.language,sourceLang:value.detectedLang},false,retry.account);
+      } else {
+        fallback.set(null);
+        result = await translateArticle(articleId, html(), current, (done,total) => progress.set(done + "/" + total),
+          (account,language) => fallback.set({account,language}));
+      }
+      if (!current() || !result) return;
+      if (!result.bilingualHtml) throw new Error("没有可显示的译文");
+      translation.set({ ...result, bilingualHtml: result.bilingualHtml.replaceAll(
+        '<span class="translation-text"', '<br><span style="color:#52675b" class="translation-text"',
+      ) });
+      fallback.set(null); summaryAllowed.set(false);
+      if (!selection() && !compose()) view.set("both");
+    } catch (error) { if (current()) message.set(error instanceof Error ? error.message : "翻译失败，请重试"); }
+    finally { if (alive && controller === request) { translating.set(false); pausing.set(false); if (request.signal.aborted) message.set("已暂停，可继续翻译"); } }
+  }
+
+  cleanup(keymap.bind("t", () => toggleTranslation()));
+  cleanup(keymap.bind("v", () => switchView(view() === "original" ? "translated" : view() === "translated" ? "both" : "original")));
   return <View style={{ gap: 6, flex: 1 }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-      <Action label={translating() ? "正在翻译…" : bilingual() ? "查看原文" : "双语阅读"} onPress={toggleTranslation} />
+      <Action label={translating() ? "正在翻译 " + progress() : view() !== "original" ? "查看原文" : progress() && !translation() ? "继续翻译" : "双语阅读"} onPress={()=>toggleTranslation()} />
+      <If when={translating() && !!progress()}><Action label={pausing() ? "正在保存已开始的段落…" : "暂停翻译"} onPress={() => { pausing.set(true); controller?.abort(); }} /></If>
+      <If when={!!fallback() && !translating()}><Action label="通过浏览器重试" onPress={()=>toggleTranslation(true)} /></If>
+      <If when={summaryAllowed() && !translating()}><Action label="仅翻译摘要" onPress={()=>toggleTranslation(false,true)} /></If>
+      <If when={!!translation()}><Action label="只看译文" onPress={()=>switchView("translated")} /><Action label="双语对照" onPress={()=>switchView("both")} /></If>
       <Action label={(panel() ? "收起标注" : "标注") + "（" + items().length + "）"} onPress={() => panel.set(!panel())} />
     </View>
     <If when={listError()}><Action label="重新加载标注" onPress={load} /></If>

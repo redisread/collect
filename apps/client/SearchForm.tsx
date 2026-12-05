@@ -17,7 +17,7 @@ export function SearchForm(props: { route: Route; feeds: Feed[]; folders: Folder
       article: "", subscriptions: false, query: query().trim(), searchFilter: status() === "all" ? undefined : status() });
   }
   return <View style={{ gap: 5 }}>
-    <Input accessibilityLabel="搜索关键词" placeholder="搜索标题、正文或摘要" value={query()} onChange={({value}) => query.set(value)} onSubmit={submit}
+    <Input autoFocus accessibilityLabel="搜索关键词" placeholder="搜索标题、正文或摘要" value={query()} onChange={({value}) => query.set(value)} onSubmit={submit}
       style={{ height: 40, padding: 8, backgroundColor: colorScheme() === "dark" ? "#272d29" : "#ffffff" }} />
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       <Choice accessibilityLabel="搜索范围" value={scope()} items={[{value:"all",title:"所有订阅"},

@@ -84,7 +84,7 @@ export function markedDocument(doc: TextViewDocument, plain: string, annotations
   const ranges = annotations.flatMap(item => {
     const anchor = anchorOf(item);
     if (!anchor) return [];
-    const match = /^nsh:([^:]+):(\d+)$/.exec(anchor.start);
+    const match = /^nsh:(.+):(\d+)$/.exec(anchor.start);
     if (match && match[1] !== source) return [];
     const start = locate(plain, anchor.text, match ? Number(match[2]) : null);
     return start < 0 ? [] : [{ start, end: start + anchor.text.length, color: /^#[0-9a-f]{6}$/i.test(item.color ?? "") ? item.color! : "#ffeb3b" }];
