@@ -2,7 +2,7 @@ import { cleanup, computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Input, TextView, type TextViewSelectionEvent } from "nsh/base";
 import { Action } from "./Action";
 import { api, type Annotation, type Article, type TextAnchor } from "./api";
-import { anchorOf, escapedHtml, locate, markedDocument } from "./marks";
+import { anchorOf, escapedHtml, selectionRange, markedDocument } from "./marks";
 
 export function ArticleDocument(props: { article: Article; renderBody: (body: JSX.Element) => JSX.Element }) {
   const items = signal<Annotation[]>([]);
@@ -35,11 +35,12 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
   void load();
 
   function selected(event: TextViewSelectionEvent) {
-    if (!event.text.trim() || compose()) return;
-    const start = locate(plain(), event.text, event.start);
-    if (start < 0) { selection.set(null); message.set("无法定位选区，请重新选择"); return; }
+    if (compose()) return;
+    if (!event.text.trim()) { selection.set(null); return; }
+    const range = selectionRange(plain(), event.text, event.start);
+    if (!range) { selection.set(null); message.set("无法定位选区，请重新选择"); return; }
     const prefix = "nsh:" + source() + ":";
-    selection.set({ start: prefix + start, end: prefix + (start + event.text.length), text: event.text });
+    selection.set({ start: prefix + range.start, end: prefix + range.end, text: plain().slice(range.start, range.end) });
     message.set("");
   }
 
@@ -76,7 +77,13 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
     try {
       const result = await api.translate(articleId, html());
       if (!result.bilingualHtml) throw new Error("empty translation");
-      if (alive) { translation.set(result); bilingual.set(true); }
+      if (alive) {
+        // The Worker adds translation-text spans. NSH needs an explicit break in place of the Web stylesheet.
+        translation.set({ ...result, bilingualHtml: result.bilingualHtml.replaceAll(
+          '<span class="translation-text"', '<br><span style="color:#52675b" class="translation-text"',
+        ) });
+        if (!selection() && !compose()) bilingual.set(true);
+      }
     } catch { if (alive) message.set("翻译失败，请重试"); }
     finally { if (alive) translating.set(false); }
   }

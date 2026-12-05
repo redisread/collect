@@ -17,6 +17,23 @@ export function locate(text: string, quote: string, offset?: number | null) {
   return first >= 0 && text.indexOf(quote, first + 1) < 0 ? first : -1;
 }
 
+// Copy joins visible paragraphs with a newline, whereas plainText joins them with a blank line.
+export function selectionRange(plain: string, copied: string, reported?: number | null) {
+  let projection = "";
+  const starts: number[] = [];
+  for (let i = 0; i < plain.length; i++) {
+    starts.push(i);
+    projection += plain[i];
+    if (plain[i] === "\n") while (plain[i + 1] === "\n") i++;
+  }
+  starts.push(plain.length);
+  const quote = copied.replace(/\n+/g, "\n");
+  const projected = locate(projection, quote, reported);
+  if (projected >= 0) return { start: starts[projected], end: starts[projected + quote.length] };
+  const exact = locate(plain, copied, reported);
+  return exact < 0 ? null : { start: exact, end: exact + copied.length };
+}
+
 export function markedDocument(doc: TextViewDocument, plain: string, annotations: Annotation[], source: string): TextViewDocument {
   const ranges = annotations.flatMap(item => {
     const anchor = anchorOf(item);
