@@ -79,6 +79,20 @@ it('lists articles for accounts and folders with more than 100 subscriptions', a
   }
 });
 
+it('saves a compact scroll checkpoint without returning the article body', async () => {
+  db.sqlite.prepare('UPDATE articles SET content=? WHERE id=?').run('long body '.repeat(4000), 'a');
+  const compact = await request('/articles/a/progress?view=progress', { progress: 97, position: 'p4' });
+  expect(compact.status).toBe(200);
+  expect(await compact.json()).toEqual({ success: true, data: { id: 'a', readingProgress: 97 } });
+  const readback = await app.request('/articles/a/progress', {}, env);
+  expect(await readback.json()).toMatchObject({ data: { articleId: 'a', readingProgress: 97, lastReadPosition: 'p4' } });
+  const legacy = await request('/articles/a/progress', { progress: 21 });
+  expect(await legacy.json()).toMatchObject({ data: { readingProgress: 21, isRead: true, content: 'long body '.repeat(4000), markedAsRead: false } });
+  expect((await request('/articles/other/progress?view=progress', { progress: 99 })).status).toBe(404);
+  expect((await app.request('/articles/other/progress', {}, env)).status).toBe(404);
+  expect((await request('/articles/missing/progress?view=progress', { progress: 99 })).status).toBe(404);
+});
+
 it('routes search to the collection and restricts matches to the current account and folder', async () => {
   db.sqlite.exec("UPDATE articles SET summary='needle' WHERE id IN ('a','outside','other')");
   const search = async (scope: string) => {

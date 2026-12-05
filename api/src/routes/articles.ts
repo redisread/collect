@@ -356,26 +356,30 @@ articlesRoute.put("/:id/progress", async (c) => {
     };
 
     const db = getDb(c.env.DB);
-    const article = await getArticleForUser(db, id, userId);
-    if (!article) return c.json({ success: false, error: "文章不存在" }, 404);
-
     const progress = Math.max(0, Math.min(100, Math.round(body.progress)));
     const now = new Date().toISOString();
-    const shouldMarkAsRead = progress >= 95 && !article.isRead;
-
-    const updates: Partial<typeof article> = {
-      readingProgress: progress,
-      lastReadAt: now,
-    };
-
+    const ownedFeeds = db.select({ id: feeds.id }).from(feeds).where(eq(feeds.userId, userId));
+    const ownedArticle = and(eq(articles.id, id), inArray(articles.feedId, ownedFeeds));
+    const updates: Partial<Article> = { readingProgress: progress, lastReadAt: now };
     if (body.position !== undefined) updates.lastReadPosition = body.position;
-    if (shouldMarkAsRead) updates.isRead = true;
+    if (progress >= 95) updates.isRead = true;
 
-    const [updated] = await db
-      .update(articles)
-      .set(updates)
-      .where(eq(articles.id, id))
-      .returning();
+    const compact = c.req.query("view") === "progress";
+    // A scroll checkpoint needs only the acknowledgement. Avoid loading the body
+    // into D1's result, the Worker, and the browser on every scroll pause.
+    const write = db.update(articles).set(updates).where(ownedArticle);
+    const receipt = { id: articles.id, readingProgress: articles.readingProgress };
+    if (compact && !(body.timeSpent && body.timeSpent > 0)) {
+      const updated = await write.returning(receipt).get();
+      if (!updated) return c.json({ success: false, error: "文章不存在" }, 404);
+      return c.json({ success: true, data: updated });
+    }
+
+    const article = await db.select({ isRead: articles.isRead }).from(articles).where(ownedArticle).get();
+    if (!article) return c.json({ success: false, error: "文章不存在" }, 404);
+    const shouldMarkAsRead = progress >= 95 && !article.isRead;
+    const updated = compact ? await write.returning(receipt).get() : await write.returning().get();
+    if (!updated) return c.json({ success: false, error: "文章不存在" }, 404);
 
     if (body.timeSpent && body.timeSpent > 0) {
       await updateReadingStats(db, userId, now, body.timeSpent, shouldMarkAsRead);
@@ -396,19 +400,16 @@ articlesRoute.get("/:id/progress", async (c) => {
     const userId = c.get("userId");
     const id = c.req.param("id");
     const db = getDb(c.env.DB);
-    const article = await getArticleForUser(db, id, userId);
-    if (!article) return c.json({ success: false, error: "文章不存在" }, 404);
-
-    return c.json({
-      success: true,
-      data: {
-        articleId: article.id,
-        readingProgress: article.readingProgress ?? 0,
-        lastReadPosition: article.lastReadPosition,
-        lastReadAt: article.lastReadAt,
-        estimatedReadTime: article.estimatedReadTime,
-      },
-    });
+    const checkpoint = await db.select({
+      articleId: articles.id,
+      readingProgress: sql<number>`coalesce(${articles.readingProgress}, 0)`,
+      lastReadPosition: articles.lastReadPosition,
+      lastReadAt: articles.lastReadAt,
+      estimatedReadTime: articles.estimatedReadTime,
+    }).from(articles).innerJoin(feeds, eq(articles.feedId, feeds.id))
+      .where(and(eq(articles.id, id), eq(feeds.userId, userId))).get();
+    if (!checkpoint) return c.json({ success: false, error: "文章不存在" }, 404);
+    return c.json({ success: true, data: checkpoint });
   } catch (err) {
     return c.json({ success: false, error: err instanceof Error ? err.message : "获取阅读进度失败" }, 500);
   }
