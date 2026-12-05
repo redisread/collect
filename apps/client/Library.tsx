@@ -17,6 +17,8 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   const searching = signal(false);
   const menu = signal(false);
   const readerTools = signal(false);
+  let menuTrigger: ViewRef | undefined;
+  let toolsTrigger: ViewRef | undefined;
   let returnFocus = "";
   const removedIndex = signal<number | null>(null);
   const folders = signal<Folder[]>([]);
@@ -315,7 +317,17 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     ["1",()=>column(1)], ["2",()=>column(2)], ["3",()=>column(3)],
   ] as const) cleanup(keymap.bind(key, () => { if (!searching()) void action(); }));
   cleanup(keymap.bind("/", () => searching.set(true)));
-  cleanup(keymap.bind("escape", () => menu() ? menu.set(false) : readerTools() ? readerTools.set(false) : help() ? help.set(false) : searching() ? searching.set(false) : list()));
+  cleanup(keymap.bind("escape", () => {
+    if (menu()) {
+      menu.set(false);
+      menuTrigger?.focus();
+    } else if (readerTools()) {
+      readerTools.set(false);
+      toolsTrigger?.focus();
+    } else if (help()) help.set(false);
+    else if (searching()) searching.set(false);
+    else list();
+  }));
   cleanup(() => { alive = false; generation++; });
   void refresh();
 
@@ -326,7 +338,8 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       <If when={!wide() && !route().subscriptions && !route().article}>
         <Action label="选择订阅" onPress={() => go({ ...route(), article: "", subscriptions: true })} />
       </If>
-      <Action label="更多选项" onPress={() => menu.set(!menu())} />
+      <Action label="更多选项" expanded={menu()} onRef={ref => { menuTrigger = ref; }}
+        onPress={() => { readerTools.set(false); menu.set(!menu()); }} />
       </If>
     </View>
     <If when={menu()}><View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
@@ -374,7 +387,9 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
           <Each of={active() ? [active()!] : []} key={item => item.id + ":" + (item.content ?? "")}>{item =>
             <Reader renderDocument={renderBody=><ArticleDocument browserTranslate={translateInBrowser} hideTools={!readerTools()} article={item()} renderBody={renderBody}/>} navigation={{
               next: (removedIndex() ?? (articles().findIndex(a => a.id === item().id) + 1)) < total() ? () => { void step(1); } : undefined,
-              toolsVisible: readerTools(), toggleTools: () => readerTools.set(!readerTools()),
+              toolsVisible: readerTools(),
+              onToolsRef: ref => { toolsTrigger = ref; },
+              toggleTools: () => { menu.set(false); readerTools.set(!readerTools()); },
             }} onRef={ref=>{detailFocus=ref; if (pendingDetailFocus === item().id) { pendingDetailFocus=""; ref.focus(); }}} feed={feeds().find(f=>f.id===item().feedId)} onAutoExtract={autoExtract} article={item()} onStar={()=>flag("isStarred")} onRead={()=>flag("isRead")} onLater={()=>flag("isReadLater")} onOriginal={original} onExtract={extract} onBack={() => list()} onProgress={saveProgress} registerFlush={flush => { flushReader = flush; }} />
           }</Each>
           <If when={!active()}>
