@@ -25,6 +25,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   const help = signal(false), dragging = signal("");
   const dropZones = new Map<string, ViewRef>();
   let sidebarFocus: ViewRef | undefined;
+  let pendingDetailFocus = "";
   let detailFocus: ViewRef | undefined;
   const rowFocus = new Map<string,ViewRef>();
   function column(index: number) {
@@ -35,7 +36,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       if (!wide()) list();
       rowFocus.get(active()?.id ?? articles()[0]?.id)?.focus();
     } else if (active()) detailFocus?.focus();
-    else if (articles()[0]) open(articles()[0].id);
+    else if (articles()[0]) { pendingDetailFocus = articles()[0].id; open(pendingDetailFocus); }
   }
   let savingStar = false;
   function feedGesture(id: string) {
@@ -96,6 +97,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   async function show(target: Route, refresh = false) {
     const returningToUnread = !!route().article && !target.article && target.searchFilter === "unread";
     const ticket = ++generation;
+    if (pendingDetailFocus !== target.article) pendingDetailFocus = "";
     route.set(target);
     if (active()?.id !== target.article) {
       flushReader?.();
@@ -320,7 +322,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       <If when={wide() || !!route().article}>
         <View style={{ flex: 1, gap: 8 }}>
           <Each of={active() ? [active()!] : []} key={item => item.id + ":" + (item.content ?? "")}>{item =>
-            <Reader onRef={ref=>{detailFocus=ref;}} feed={feeds().find(f=>f.id===item().feedId)} onAutoExtract={autoExtract} article={item()} onStar={()=>flag("isStarred")} onRead={()=>flag("isRead")} onLater={()=>flag("isReadLater")} onOriginal={original} onExtract={extract} onBack={() => list()} onProgress={saveProgress} registerFlush={flush => { flushReader = flush; }} />
+            <Reader onRef={ref=>{detailFocus=ref; if (pendingDetailFocus === item().id) { pendingDetailFocus=""; ref.focus(); }}} feed={feeds().find(f=>f.id===item().feedId)} onAutoExtract={autoExtract} article={item()} onStar={()=>flag("isStarred")} onRead={()=>flag("isRead")} onLater={()=>flag("isReadLater")} onOriginal={original} onExtract={extract} onBack={() => list()} onProgress={saveProgress} registerFlush={flush => { flushReader = flush; }} />
           }</Each>
           <If when={!active()}>
             <Text>{loading() ? "正在加载…" : route().article ? "无法打开文章" : "选择文章开始阅读"}</Text>
