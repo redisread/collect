@@ -370,14 +370,6 @@ articlesRoute.put("/:id/progress", async (c) => {
     // into D1's result, the Worker, and the browser on every scroll pause.
     const write = db.update(articles).set(updates).where(ownedArticle);
     const receipt = { id: articles.id, readingProgress: articles.readingProgress };
-    if (compact && !(body.timeSpent && body.timeSpent > 0)) {
-      const updated = await write.returning(receipt).get();
-      if (!updated) return c.json({ success: false, error: "文章不存在" }, 404);
-      return c.json({ success: true, data: updated });
-    }
-
-    const previous = db.select({ isRead: articles.isRead }).from(articles).where(ownedArticle);
-    const save = compact ? write.returning(receipt) : write.returning();
     // D1 executes a batch atomically. Count the transition before the article
     // becomes read, so two devices finishing it can only increment the count once.
     const stats = body.timeSpent && body.timeSpent > 0
@@ -396,12 +388,28 @@ articlesRoute.put("/:id/progress", async (c) => {
           },
         })
       : undefined;
+    if (compact) {
+      const save = write.returning(receipt);
+      const updated = stats ? (await db.batch([stats, save]))[1][0] : await save.get();
+      if (!updated) return c.json({ success: false, error: "文章不存在" }, 404);
+      return c.json({ success: true, data: updated });
+    }
+
+    const previous = db.select({ isRead: articles.isRead }).from(articles).where(ownedArticle);
+    const save = write.returning();
+    const checkpoint = () => db.batch([previous, save]);
     const [before, saved] = stats
-      ? await db.batch([previous, stats, save]).then(([before, , saved]) => [before, saved] as const)
-      : await db.batch([previous, save]);
+      ? await db.batch([previous, stats, save])
+          .then(([before, , saved]) => [before, saved] as const)
+          .catch(error => {
+            // Legacy clients can save a checkpoint even if daily statistics fail.
+            console.warn("Timed checkpoint batch failed, retrying without statistics", error);
+            return checkpoint();
+          })
+      : await checkpoint();
     const updated = saved[0];
     if (!updated) return c.json({ success: false, error: "文章不存在" }, 404);
-    return c.json({ success: true, data: compact ? updated : {
+    return c.json({ success: true, data: {
       ...updated, markedAsRead: progress >= 95 && !before[0].isRead,
     } });
   } catch (err) {

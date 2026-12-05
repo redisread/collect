@@ -100,12 +100,26 @@ it('counts one completion across concurrent timed checkpoints and keeps compact 
   const responses = await Promise.all([2, 3].map(timeSpent => request('/articles/a/progress', { progress: 95, timeSpent })));
   const receipts = await Promise.all(responses.map(response => response.json() as Promise<{data: {markedAsRead: boolean}}>));
   expect(receipts.map(r => r.data.markedAsRead).sort()).toEqual([false, true]);
+  const batch = vi.spyOn(db.binding, 'batch');
   const timed = await request('/articles/a/progress?view=progress', { progress: 99, timeSpent: 1 });
+  expect(batch.mock.calls).toHaveLength(1);
+  expect(batch.mock.calls[0][0]).toHaveLength(2);
   expect(await timed.json()).toEqual({ success: true, data: { id: 'a', readingProgress: 99 } });
   await request('/articles/b/progress?view=progress', { progress: 100 });
   expect((await request('/articles/other/progress?view=progress', { progress: 100, timeSpent: 50 })).status).toBe(404);
   expect(db.sqlite.prepare('SELECT user_id, articles_read, reading_time_minutes FROM reading_stats').all())
     .toEqual([{ user_id: 'owner', articles_read: 1, reading_time_minutes: 6 }]);
+});
+
+it('keeps legacy progress and completion receipts when daily statistics cannot be saved', async () => {
+  db.sqlite.exec(`CREATE TRIGGER stats_unavailable BEFORE INSERT ON reading_stats
+    BEGIN SELECT RAISE(ABORT, 'statistics unavailable'); END;`);
+  const response = await request('/articles/a/progress', { progress: 96, timeSpent: 2 });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ data: { id: 'a', readingProgress: 96, isRead: true, markedAsRead: true } });
+  const readback = await app.request('/articles/a/progress', {}, env);
+  expect(await readback.json()).toMatchObject({ data: { readingProgress: 96 } });
+  expect(db.sqlite.prepare('SELECT count(*) AS n FROM reading_stats').get().n).toBe(0);
 });
 
 it('routes search to the collection and restricts matches to the current account and folder', async () => {
