@@ -1,3 +1,6 @@
+import type { SmartFolderRules } from "../../api/src/db/schema";
+import type { Route } from "./navigation";
+
 export interface Article {
   id: string;
   title: string;
@@ -16,6 +19,8 @@ export interface Annotation {
   textRange: string | TextAnchor | null;
   color?: string | null;
 }
+
+export interface SmartGroup { id: string; name: string; rules: string }
 
 export interface Folder { id: string; name: string }
 
@@ -69,8 +74,21 @@ export const api = {
   renameFolder: (id: string, name: string) => data<Folder>("folders/" + encodeURIComponent(id), "PUT", { name }),
   removeFolder: (id: string) => data("folders/" + encodeURIComponent(id), "DELETE"),
   orderFolders: (ids: string[]) => data("folders/reorder", "POST", { ids }),
-  list: (feedId: string, page: number, starred = false) =>
-    data<{ articles: Article[]; total: number }>("articles?page=" + page + (starred ? "&filter=starred" : "") + (feedId ? "&feedId=" + encodeURIComponent(feedId) : "")),
+  smartGroups: () => data<SmartGroup[]>("smart-folders"),
+  saveGroup: (id: string, name: string, rules: SmartFolderRules) =>
+    data<SmartGroup>(id ? "smart-folders/" + encodeURIComponent(id) : "smart-folders", id ? "PUT" : "POST", { name, rules }),
+  removeGroup: (id: string) => data("smart-folders/" + encodeURIComponent(id), "DELETE"),
+  list: (source: Route, page: number) => {
+    const params = new URLSearchParams({ page: String(page) });
+    if (source.feed) params.set("feedId", source.feed);
+    if (source.folder) params.set("folderId", source.folder);
+    if (source.searchFilter || source.starred) params.set("filter", source.searchFilter || "starred");
+    if (source.searchFilter === "unread" && source.article) params.set("includeId", source.article);
+    if (source.query) params.set("q", source.query);
+    const path = source.group ? "smart-folders/" + encodeURIComponent(source.group) + "/articles" :
+      source.query ? "articles/search" : "articles";
+    return data<{ articles: Article[]; total: number }>(path + "?" + params);
+  },
   annotations: (id: string) => data<Annotation[]>("annotations/article/" + encodeURIComponent(id)),
   createAnnotation: (articleId: string, type: Annotation["type"], content: string, textRange: TextAnchor) =>
     data<Annotation>("annotations", "POST", { articleId, type, content, textRange }),

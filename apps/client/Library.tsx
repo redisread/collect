@@ -1,12 +1,15 @@
 import { cleanup, keymap, Scroll, signal, Storage, Text, UrlScheme, View, windowSize } from "nsh";
-import { api, type Article, type Feed, type Folder, RequestError } from "./api";
+import { api, type Article, type Feed, type Folder, type SmartGroup, RequestError } from "./api";
 import { Action } from "./Action";
+import { SearchForm } from "./SearchForm";
 import { Reader } from "./Reader";
 import { readRoute, writeRoute, type Route } from "./navigation";
 
 export function Library(props: { onExpired: () => void; onLogout: () => void; onManage: () => void }) {
   const route = signal(readRoute());
   const feeds = signal<Feed[]>([]);
+  const groups = signal<SmartGroup[]>([]);
+  const searching = signal(false);
   const folders = signal<Folder[]>([]);
   const articles = signal<Article[]>([]);
   const active = signal<Article | null>(null);
@@ -55,20 +58,21 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   }
 
   async function show(target: Route, refresh = false) {
+    const returningToUnread = !!route().article && !target.article && target.searchFilter === "unread";
     const ticket = ++generation;
     route.set(target);
     if (active()?.id !== target.article) {
       flushReader?.();
       active.set(null);
     }
-    const scope = JSON.stringify([target.feed, !!target.starred]);
-    const loadList = refresh || loadedFeed !== scope;
+    const scope = JSON.stringify([target.feed, !!target.starred, target.query, target.group, target.folder, target.searchFilter]);
+    const loadList = refresh || returningToUnread || loadedFeed !== scope;
     if (loadedFeed !== scope) { articles.set([]); total.set(0); loadedFeed = undefined; }
     loading.set(true);
     error.set("");
     try {
       if (loadList) {
-        const result = await api.list(target.feed, 1, target.starred);
+        const result = await api.list(target, 1);
         if (ticket !== generation) return;
         articles.set(result.articles);
         total.set(result.total);
@@ -87,6 +91,13 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
           void saveProgress(item.id, pending.value, pending.keys);
         }
         active.set(item);
+        if (target.searchFilter === "unread") {
+          const result = await api.list(target, 1);
+          if (ticket !== generation) return;
+          articles.set(result.articles);
+          total.set(result.total);
+          page = 1;
+        }
       }
     } catch (cause) {
       if (ticket === generation && target.article && cause instanceof RequestError && cause.status === 404) {
@@ -99,12 +110,14 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
 
   function go(target: Route, replace = false) {
     const old = route();
-    if (!!old.starred === !!target.starred && old.feed === target.feed && old.article === target.article && old.subscriptions === target.subscriptions) return;
+    if (old.query === target.query && old.group === target.group && old.folder === target.folder && old.searchFilter === target.searchFilter && !!old.starred === !!target.starred && old.feed === target.feed && old.article === target.article && old.subscriptions === target.subscriptions) return;
     writeRoute(target, replace);
     void show(target);
   }
 
-  function list(feed = route().feed, starred = route().starred) { go({ feed, starred, article: "", subscriptions: false }); }
+  function list(feed?: string, starred = false) {
+    go(feed === undefined ? { ...route(), article: "", subscriptions: false } : { feed, starred, article: "", subscriptions: false });
+  }
   function open(id: string) { go({ ...route(), article: id, subscriptions: false }); }
 
   async function more() {
@@ -113,7 +126,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     if (error() === "加载下一页失败，请重试") error.set("");
     loading.set(true);
     try {
-      const result = await api.list(route().feed, page + 1, route().starred);
+      const result = await api.list(route(), page + 1);
       if (ticket === generation) { articles.update(rows => [...rows, ...result.articles]); total.set(result.total); page++; }
     } catch (cause) {
       if (ticket === generation) failed(cause, "加载下一页失败，请重试");
@@ -130,25 +143,31 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       const saved = await api.star(item);
       if (active()?.id === saved.id) active.set(saved);
       articles.update(rows => rows.map(row => row.id === saved.id ? saved : row));
-      if (route().starred) await show(route(), true);
+      if (route().starred || route().searchFilter === "starred") await show(route(), true);
     } catch (cause) { failed(cause, "收藏状态保存失败"); }
     finally { savingStar = false; }
   }
 
   async function refresh() {
     void show(route(), true);
-    try {
-      const [sources, groups] = await Promise.all([api.feeds(), api.folders()]);
-      if (!alive) return;
-      feeds.set(sources);
-      folders.set(groups);
-      if (route().feed && !sources.some(feed => feed.id === route().feed)) go({ ...route(), feed: "" }, true);
-    }
-    catch (cause) { failed(cause, "订阅加载失败，请刷新"); }
+    await Promise.all([
+      api.feeds().then(sources => {
+        if (!alive) return;
+        feeds.set(sources);
+        if (route().feed && !sources.some(feed => feed.id === route().feed)) go({ ...route(), feed: "" }, true);
+      }).catch(cause => failed(cause, "订阅加载失败，请刷新")),
+      api.folders().then(items => { if (alive) folders.set(items); })
+        .catch(cause => failed(cause, "文件夹加载失败，请刷新")),
+      api.smartGroups().then(items => {
+        if (!alive) return;
+        groups.set(items);
+        if (route().group && !items.some(g => g.id === route().group)) go({ feed: "", article: "", subscriptions: false }, true);
+      }).catch(cause => failed(cause, "智能分组加载失败，请刷新")),
+    ]);
   }
 
   async function step(delta: number) {
-    if (loading()) return;
+    if (loading() || searching()) return;
     const ticket = generation;
     const id = route().article;
     let index = articles().findIndex(row => row.id === id);
@@ -168,13 +187,15 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   cleanup(UrlScheme.on("change", address => { void show(readRoute(address.url)); }));
   cleanup(keymap.bind("j", () => step(1)));
   cleanup(keymap.bind("k", () => step(-1)));
-  cleanup(keymap.bind("s", star));
-  cleanup(keymap.bind("escape", () => list()));
+  cleanup(keymap.bind("s", () => { if (!searching()) void star(); }));
+  cleanup(keymap.bind("/", () => searching.set(true)));
+  cleanup(keymap.bind("escape", () => searching() ? searching.set(false) : list()));
   cleanup(() => { alive = false; generation++; });
   void refresh();
 
   return <View style={{ flex: 1, gap: 8 }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+      <Action label="搜索文章" onPress={() => searching.set(!searching())} />
       <Action label="刷新" onPress={refresh} />
       <Action label="管理订阅" onPress={async () => { flushReader?.(); await writes; props.onManage(); }} />
       <Action label="退出登录" onPress={async () => { flushReader?.(); await writes; props.onLogout(); }} />
@@ -182,6 +203,9 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
         <Action label="选择订阅" onPress={() => go({ ...route(), article: "", subscriptions: true })} />
       </If>
     </View>
+    <If when={searching()}><SearchForm route={route()} feeds={feeds()} folders={folders()} onSearch={next => {
+      searching.set(false); go(next);
+    }} onCancel={() => searching.set(false)} /></If>
     <If when={!!error()}><Text accessibilityLiveRegion="polite">{error()}</Text></If>
     <View style={{ flex: 1, flexDirection: "row", gap: 10 }}>
       <If when={wide() || route().subscriptions}>
@@ -190,6 +214,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
           <Scroll style={{ flex: 1 }}><View style={{ gap: 6 }}>
             <Action label="全部文章" onPress={() => list("", false)} />
             <Action label="我的收藏" onPress={() => list("", true)} />
+            <Each of={groups()}>{group => <Action label={group().name} onPress={() => go({ group: group().id, feed: "", article: "", subscriptions: false })} />}</Each>
             <Each of={folders()}>{folder => <View style={{ gap: 4 }}>
               <Text style={{ fontWeight: "bold" }}>{folder().name}</Text>
               <Each of={feeds().filter(feed => feed.folderId === folder().id)}>{feed => <Action label={feed().title} onPress={() => list(feed().id, false)} />}</Each>
@@ -200,7 +225,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       </If>
       <If when={wide() || (!route().article && !route().subscriptions)}>
         <View style={{ width: wide() ? Math.min(330, windowSize().width * 0.27) : "100%", gap: 8 }}>
-          <Text style={{ fontWeight: "bold" }}>{route().starred ? "我的收藏" : feeds().find(f => f.id === route().feed)?.title ?? "全部文章"}</Text>
+          <Text style={{ fontWeight: "bold" }}>{route().query ? "搜索：" + route().query : route().group ? groups().find(g => g.id === route().group)?.name ?? "智能分组" : route().starred ? "我的收藏" : feeds().find(f => f.id === route().feed)?.title ?? "全部文章"}</Text>
           <Scroll style={{ flex: 1 }}><View style={{ gap: 6 }}>
             <If when={!loading() && !error() && !articles().length}><Text>暂无文章</Text></If>
             <Each of={articles()}>{row => <Action label={(row().isStarred ? "★ " : "") + row().title} onPress={() => open(row().id)} />}</Each>

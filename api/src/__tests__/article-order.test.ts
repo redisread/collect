@@ -78,3 +78,18 @@ it('lists articles for accounts and folders with more than 100 subscriptions', a
     expect(result.status).toBe(200);
   }
 });
+
+it('routes search to the collection and restricts matches to the current account and folder', async () => {
+  db.sqlite.exec("UPDATE articles SET summary='needle' WHERE id IN ('a','outside','other')");
+  const search = async (scope: string) => {
+    const response = await app.request("/articles/search?q=needle" + scope, {}, env);
+    expect(response.status).toBe(200);
+    const result = await response.json() as { data: { articles: { id: string }[] } };
+    return result.data.articles.map(row => row.id).sort();
+  };
+  expect(await search("")).toEqual(["a", "outside"]);
+  expect(await search("&folderId=folder")).toEqual(["a"]);
+  expect(await search("&feedId=x")).toEqual([]);
+  const percent = await app.request("/articles/search?q=%25", {}, env);
+  expect((await percent.json() as { data: { total: number } }).data.total).toBe(0);
+});

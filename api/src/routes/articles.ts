@@ -4,7 +4,7 @@ import { articleExpiry } from "../lib/article-retention";
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
-import { eq, and, desc, asc, sql, inArray, like, or, isNull } from "drizzle-orm";
+import { eq, and, desc, asc, sql, inArray, or, isNull } from "drizzle-orm";
 import { getDb, type DB } from "../db";
 import { articles, feeds, readingStats } from "../db/schema";
 import type { Article } from "../db/schema";
@@ -123,30 +123,6 @@ articlesRoute.get("/", async (c) => {
         pageSize,
       },
     });
-  } catch (err) {
-    return c.json({ success: false, error: err instanceof Error ? err.message : "获取文章失败" }, 500);
-  }
-});
-
-// GET /api/articles/:id — 获取文章详情
-articlesRoute.get("/:id", async (c) => {
-  try {
-    const userId = c.get("userId");
-    const id = c.req.param("id");
-    const db = getDb(c.env.DB);
-    let article = await getArticleForUser(db, id, userId);
-    if (!article) return c.json({ success: false, error: "文章不存在" }, 404);
-
-    article = await automaticallyExtract(db, article);
-
-    // 自动标记为已读
-    if (!article.isRead) {
-      await db.update(articles).set({ isRead: true }).where(eq(articles.id, id));
-      article.isRead = true;
-    }
-
-    const expiry = await db.select({ expiresAt: articleExpiry() }).from(articles).where(eq(articles.id, id)).get();
-    return c.json({ success: true, data: { ...article, expiresAt: expiry?.expiresAt } });
   } catch (err) {
     return c.json({ success: false, error: err instanceof Error ? err.message : "获取文章失败" }, 500);
   }
@@ -519,29 +495,18 @@ articlesRoute.get("/search", async (c) => {
     }
 
     const db = getDb(c.env.DB);
-    const searchKeyword = `%${query.trim()}%`;
+    const searchKeyword = query.trim();
 
-    let userFeedIds: string[];
-    if (feedId) {
-      const [feed] = await db.select({ id: feeds.id }).from(feeds).where(and(eq(feeds.id, feedId), eq(feeds.userId, userId)));
-      if (!feed) return c.json({ success: true, data: { articles: [], total: 0, page, pageSize } });
-      userFeedIds = [feed.id];
-    } else if (folderId) {
-      const folderFeeds = await db.select({ id: feeds.id }).from(feeds).where(and(eq(feeds.folderId, folderId), eq(feeds.userId, userId)));
-      if (folderFeeds.length === 0) return c.json({ success: true, data: { articles: [], total: 0, page, pageSize } });
-      userFeedIds = folderFeeds.map((f) => f.id);
-    } else {
-      const userFeeds = await db.select({ id: feeds.id }).from(feeds).where(eq(feeds.userId, userId));
-      if (userFeeds.length === 0) return c.json({ success: true, data: { articles: [], total: 0, page, pageSize } });
-      userFeedIds = userFeeds.map((f) => f.id);
-    }
-
+    const scope = [eq(feeds.userId, userId)];
+    if (feedId) scope.push(eq(feeds.id, feedId));
+    else if (folderId) scope.push(eq(feeds.folderId, folderId));
+    const userFeeds = db.select({ id: feeds.id }).from(feeds).where(and(...scope));
     const conditions = [
-      sql`${articles.feedId} IN (${sql.join(userFeedIds.map((id) => sql`${id}`), sql`, `)})`,
+      inArray(articles.feedId, userFeeds),
       or(
-        like(articles.title, searchKeyword),
-        like(articles.content, searchKeyword),
-        like(articles.summary, searchKeyword)
+        sql`instr(lower(${articles.title}), lower(${searchKeyword})) > 0`,
+        sql`instr(lower(${articles.content}), lower(${searchKeyword})) > 0`,
+        sql`instr(lower(${articles.summary}), lower(${searchKeyword})) > 0`
       ),
     ];
 
@@ -574,7 +539,7 @@ articlesRoute.get("/search", async (c) => {
         })
         .from(articles)
         .where(where)
-        .orderBy(desc(articles.publishedAt))
+        .orderBy(desc(articles.publishedAt), desc(articles.id))
         .limit(pageSize)
         .offset(offset),
       db.select({ count: sql<number>`count(*)` }).from(articles).where(where),
@@ -601,6 +566,30 @@ articlesRoute.get("/search", async (c) => {
     });
   } catch (err) {
     return c.json({ success: false, error: err instanceof Error ? err.message : "搜索失败" }, 500);
+  }
+});
+
+// GET /api/articles/:id — 获取文章详情
+articlesRoute.get("/:id", async (c) => {
+  try {
+    const userId = c.get("userId");
+    const id = c.req.param("id");
+    const db = getDb(c.env.DB);
+    let article = await getArticleForUser(db, id, userId);
+    if (!article) return c.json({ success: false, error: "文章不存在" }, 404);
+
+    article = await automaticallyExtract(db, article);
+
+    // 自动标记为已读
+    if (!article.isRead) {
+      await db.update(articles).set({ isRead: true }).where(eq(articles.id, id));
+      article.isRead = true;
+    }
+
+    const expiry = await db.select({ expiresAt: articleExpiry() }).from(articles).where(eq(articles.id, id)).get();
+    return c.json({ success: true, data: { ...article, expiresAt: expiry?.expiresAt } });
+  } catch (err) {
+    return c.json({ success: false, error: err instanceof Error ? err.message : "获取文章失败" }, 500);
   }
 });
 
