@@ -19,6 +19,7 @@ Note: the directory may be named `folio`, but the app/package/product name is `c
 
 ```text
 api/          Hono API, D1 schema/migrations, auth, feed sync, routes
+apps/client/  Shared NSH client under development
 frontend/     Astro Web app, React islands, unified Worker entry/config
 mobile/       Native iPhone app (SwiftUI + SwiftData), Widget extension
 packages/     shared types/config packages
@@ -104,6 +105,8 @@ CI:
 - Feed parsing, extraction, translation, and scheduled sync can touch external URLs; add focused tests for parser edge cases.
 
 ## Frontend Rules
+
+- Migrate the shared NSH client in Web, iPhone, Android order. Its local preview and acceptance criteria are in [the NSH client decision](docs/decisions/0002-nsh-client.md). The Astro and SwiftUI rules below apply to the existing clients.
 
 - Frontend runs through Astro with Cloudflare adapter and React islands.
 - Keep server-rendered pages in `frontend/src/pages/`; client state belongs in small React components.

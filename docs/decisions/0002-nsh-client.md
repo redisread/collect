@@ -1,0 +1,21 @@
+# Collect 共享 NSH 客户端
+
+采用 NSH 开发 Web、iPhone 和 Android 客户端。交付顺序是 Web、iPhone、Android。现有 [单 Worker 架构](0001-cloudflare-native-fullstack.md) 继续处理 API、订阅刷新、队列和定时任务。浏览器通过同源 `/api/*` 和会话 Cookie 访问服务，移动端沿用原生鉴权与同步契约。
+
+## Web 优先
+
+首批在真实本地 Worker 上验收登录、订阅筛选、提取全文、收藏和刷新后的读回。后续在切换 Web 入口前，对照当前阅读器验收宽窄布局、导航、键盘、阅读进度、划线批注、翻译、订阅及设置。生产入口随已验收的客户端单独切换。
+
+在已安装工作区依赖的检出中，用 NSH 0.8.1 打包客户端，再启动同源预览。以下从仓库根目录执行：
+
+```sh
+output=$(mktemp -d)
+(cd apps/client && nsh package --target web --out "$output")
+bash scripts/preview-nsh-web.sh "$output/Collect"
+```
+
+浏览器打开 `http://127.0.0.1:8437`，可用 `PORT` 改端口。脚本构建同一个 Worker，显式使用本地绑定；测试 D1 和本地认证配置保存在当前工作树的 `.wrangler/nsh-preview/`。用合成账号验收。NSH 打包输出包含 `index.html`、JS 和 Wasm，资源与 API 由同一个端口提供。
+
+## 移动端
+
+iPhone 接入共享阅读界面时，保留安全会话、离线写入及重放、图片缓存和 Widget 行为，见[原生设计](../ios-native-design.md)和[增量同步](../ios-incremental-sync.md)。项目尚未正式发布，迁移工作量以产品行为和现有测试数据为准。Android 使用同一套阅读与订阅规则，并按平台验证登录、离线、返回和重启恢复。
