@@ -1,0 +1,163 @@
+import { cleanup, keymap, Scroll, signal, Text, UrlScheme, View, windowSize } from "nsh";
+import { api, type Article, type Feed, RequestError } from "./api";
+import { Action } from "./Action";
+import { Reader } from "./Reader";
+import { readRoute, writeRoute, type Route } from "./navigation";
+
+export function Library(props: { onExpired: () => void; onLogout: () => void }) {
+  const route = signal(readRoute());
+  const feeds = signal<Feed[]>([]);
+  const articles = signal<Article[]>([]);
+  const active = signal<Article | null>(null);
+  const total = signal(0);
+  const loading = signal(false);
+  const error = signal("");
+  const wide = () => windowSize().width >= 900;
+  let generation = 0;
+  let loadedFeed: string | undefined;
+  let page = 1;
+  let savingStar = false;
+  let writes = Promise.resolve();
+  let alive = true;
+
+  function failed(cause: unknown, message: string) {
+    if (!alive) return;
+    if (cause instanceof RequestError && cause.status === 401) props.onExpired();
+    else error.set(message);
+  }
+
+  function saveProgress(id: string, value: number) {
+    writes = writes.then(async () => { await api.progress(id, value); }).catch(cause => failed(cause, "阅读进度保存失败"));
+  }
+
+  async function show(target: Route, refresh = false) {
+    const ticket = ++generation;
+    route.set(target);
+    if (active()?.id !== target.article) active.set(null);
+    const loadList = refresh || loadedFeed !== target.feed;
+    if (loadedFeed !== target.feed) { articles.set([]); total.set(0); loadedFeed = undefined; }
+    loading.set(true);
+    error.set("");
+    try {
+      if (loadList) {
+        const result = await api.list(target.feed, 1);
+        if (ticket !== generation) return;
+        articles.set(result.articles);
+        total.set(result.total);
+        loadedFeed = target.feed;
+        page = 1;
+      }
+      if (target.article && (refresh || active()?.id !== target.article)) {
+        await writes;
+        const item = await api.detail(target.article);
+        if (ticket === generation) active.set(item);
+      }
+    } catch (cause) {
+      if (ticket === generation) failed(cause, "加载失败，请刷新重试");
+    } finally {
+      if (ticket === generation) loading.set(false);
+    }
+  }
+
+  function go(target: Route, replace = false) {
+    const old = route();
+    if (old.feed === target.feed && old.article === target.article && old.subscriptions === target.subscriptions) return;
+    writeRoute(target, replace);
+    void show(target);
+  }
+
+  function list(feed = route().feed) { go({ feed, article: "", subscriptions: false }); }
+  function open(id: string) { go({ ...route(), article: id, subscriptions: false }); }
+
+  async function more() {
+    if (loading()) return;
+    const ticket = generation;
+    loading.set(true);
+    try {
+      const result = await api.list(route().feed, page + 1);
+      if (ticket === generation) { articles.update(rows => [...rows, ...result.articles]); total.set(result.total); page++; }
+    } catch (cause) {
+      if (ticket === generation) failed(cause, "加载下一页失败，请重试");
+    } finally {
+      if (ticket === generation) loading.set(false);
+    }
+  }
+
+  async function star() {
+    const item = active();
+    if (!item || savingStar) return;
+    savingStar = true;
+    try {
+      const saved = await api.star(item);
+      if (active()?.id === saved.id) active.set(saved);
+      articles.update(rows => rows.map(row => row.id === saved.id ? saved : row));
+    } catch (cause) { failed(cause, "收藏状态保存失败"); }
+    finally { savingStar = false; }
+  }
+
+  async function refresh() {
+    void show(route(), true);
+    try { feeds.set(await api.feeds()); }
+    catch (cause) { failed(cause, "订阅加载失败，请刷新"); }
+  }
+
+  async function step(delta: number) {
+    if (loading()) return;
+    const id = route().article;
+    const index = articles().findIndex(row => row.id === id);
+    const next = index < 0 ? 0 : index + delta;
+    if (next === articles().length && next < total()) await more();
+    if (route().article === id && articles()[next]) open(articles()[next].id);
+  }
+
+  cleanup(UrlScheme.on("change", address => { void show(readRoute(address.url)); }));
+  cleanup(keymap.bind("j", () => step(1)));
+  cleanup(keymap.bind("k", () => step(-1)));
+  cleanup(keymap.bind("s", star));
+  cleanup(keymap.bind("escape", () => list()));
+  cleanup(() => { alive = false; generation++; });
+  void refresh();
+
+  return <View style={{ flex: 1, gap: 8 }}>
+    <View style={{ flexDirection: "row", gap: 8 }}>
+      <Action label="刷新" onPress={refresh} />
+      <Action label="退出登录" onPress={async () => { active.set(null); await writes; props.onLogout(); }} />
+      <If when={!wide() && !route().subscriptions && !route().article}>
+        <Action label="选择订阅" onPress={() => go({ ...route(), article: "", subscriptions: true })} />
+      </If>
+    </View>
+    <If when={!!error()}><Text accessibilityLiveRegion="polite">{error()}</Text></If>
+    <View style={{ flex: 1, flexDirection: "row", gap: 10 }}>
+      <If when={wide() || route().subscriptions}>
+        <View style={{ width: wide() ? 186 : "100%", gap: 8 }}>
+          <Text style={{ fontWeight: "bold" }}>订阅</Text>
+          <Scroll style={{ flex: 1 }}><View style={{ gap: 6 }}>
+            <Action label="全部文章" onPress={() => list("")} />
+            <Each of={feeds()}>{feed => <Action label={feed().title} onPress={() => list(feed().id)} />}</Each>
+          </View></Scroll>
+        </View>
+      </If>
+      <If when={wide() || (!route().article && !route().subscriptions)}>
+        <View style={{ width: wide() ? Math.min(330, windowSize().width * 0.27) : "100%", gap: 8 }}>
+          <Text style={{ fontWeight: "bold" }}>{feeds().find(f => f.id === route().feed)?.title ?? "全部文章"}</Text>
+          <Scroll style={{ flex: 1 }}><View style={{ gap: 6 }}>
+            <If when={!loading() && !error() && !articles().length}><Text>暂无文章</Text></If>
+            <Each of={articles()}>{row => <Action label={(row().isStarred ? "★ " : "") + row().title} onPress={() => open(row().id)} />}</Each>
+            <If when={articles().length < total()}><Action label="加载更多" onPress={more} /></If>
+          </View></Scroll>
+        </View>
+      </If>
+      <If when={wide() || !!route().article}>
+        <View style={{ flex: 1, gap: 8 }}>
+          <Each of={active() ? [active()!] : []} key={item => item.id}>{item =>
+            <Reader article={item()} onStar={star} onBack={() => list()} onProgress={saveProgress} />
+          }</Each>
+          <If when={!active()}>
+            <Text>{loading() ? "正在加载…" : route().article ? "无法打开文章" : "选择文章开始阅读"}</Text>
+            <If when={!!route().article}><Action label="返回列表" onPress={() => list()} /></If>
+          </If>
+        </View>
+      </If>
+    </View>
+  </View>;
+}

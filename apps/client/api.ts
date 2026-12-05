@@ -1,6 +1,7 @@
 export interface Article {
   id: string;
   title: string;
+  readingProgress?: number | null;
   isStarred: boolean;
   content?: string | null;
   contentText?: string | null;
@@ -43,5 +44,6 @@ export const api = {
   list: (feedId: string, page: number) =>
     data<{ articles: Article[]; total: number }>("articles?page=" + page + (feedId ? "&feedId=" + encodeURIComponent(feedId) : "")),
   detail: (id: string) => data<Article>("articles/" + encodeURIComponent(id)),
+  progress: (id: string, progress: number) => data<Article>("articles/" + encodeURIComponent(id) + "/progress", "PUT", { progress }),
   star: (article: Article) => data<Article>("articles/" + encodeURIComponent(article.id), "PUT", { isStarred: !article.isStarred }),
 };
