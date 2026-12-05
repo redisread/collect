@@ -1,4 +1,4 @@
-import { Input } from "nsh/base";
+import { Input, TextView } from "nsh/base";
 import { mount, Scroll, signal, Text, View } from "nsh";
 import { api, RequestError, type Article, type Feed } from "./api";
 
@@ -83,6 +83,16 @@ function App() {
     }, "登录或加载订阅失败，请检查账户和网络");
   }
 
+  function toggleStar() {
+    const current = article();
+    if (!current) return;
+    void run(async () => {
+      const saved = await api.star(current);
+      article.set(saved);
+      articles.update(rows => rows.map(row => row.id === saved.id ? saved : row));
+    }, "收藏状态保存失败，请重试");
+  }
+
   restore();
   return <View style={{ flex: 1, padding: 20, gap: 12, backgroundColor: "#f7f8f4" }}>
     <Text style={{ fontSize: 26, fontWeight: "bold", color: "#244634" }}>Collect</Text>
@@ -122,18 +132,14 @@ function App() {
     <If when={screen() === "reader"}>
       <View style={{ flexDirection: "row", gap: 8 }}>
         <Action label="返回列表" onPress={() => { if (!busy()) { error.set(""); screen.set("library"); } }} />
-        <Action label={article()?.isStarred ? "取消收藏" : "收藏"} onPress={() => run(async () => {
-          const current = article();
-          if (!current) return;
-          const saved = await api.star(current);
-          article.set(saved);
-          articles.update(rows => rows.map(row => row.id === saved.id ? saved : row));
-        }, "收藏状态保存失败，请重试")} />
+        <Action label={article()?.isStarred ? "取消收藏" : "收藏"} onPress={toggleStar} />
       </View>
       <Scroll style={{ flex: 1 }}>
         <View style={{ gap: 16 }}>
           <Text style={{ fontSize: 24, fontWeight: "bold" }}>{article()?.title}</Text>
-          <Text style={{ fontSize: 17 }}>{article()?.contentText || article()?.summary || "暂无正文"}</Text>
+          <If when={!!article()?.content} else={<Text style={{ fontSize: 17 }}>{article()?.contentText || article()?.summary || "暂无正文"}</Text>}>
+            <TextView html={article()?.content ?? ""} />
+          </If>
         </View>
       </Scroll>
     </If>

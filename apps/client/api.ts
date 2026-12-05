@@ -2,6 +2,7 @@ export interface Article {
   id: string;
   title: string;
   isStarred: boolean;
+  content?: string | null;
   contentText?: string | null;
   summary?: string | null;
 }
