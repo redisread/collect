@@ -63,6 +63,8 @@ async function data<T>(path: string, method = "GET", payload?: object, keepalive
 export const api = {
   session: () => request<{user?: object} | null>("auth/get-session"),
   login: (email: string, password: string) => request("auth/sign-in/email", "POST", { email, password }),
+  register: (name: string, email: string, password: string) =>
+    request("auth/sign-up/email", "POST", { name, email, password }),
   logout: () => request("auth/sign-out", "POST", {}),
   feeds: async () => (await data<Feed[]>("feeds")).filter(feed => !feed.unsubscribedAt),
   folders: () => data<Folder[]>("folders"),

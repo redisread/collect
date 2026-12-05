@@ -1,4 +1,4 @@
-import { Input } from "nsh/base";
+import { AccountForm } from "./AccountForm";
 import { cleanup, mount, signal, UrlScheme, Text, View } from "nsh";
 import { api, RequestError } from "./api";
 import { readRoute, writeRoute, type ManageTab } from "./navigation";
@@ -6,11 +6,8 @@ import { Subscriptions } from "./Subscriptions";
 import { Library } from "./Library";
 import { Action } from "./Action";
 
-const field = { height: 48, paddingHorizontal: 12, backgroundColor: "#ffffff", borderRadius: 8 };
 function App() {
   const screen = signal<"session" | "login" | "library" | "manage">("session");
-  const email = signal("");
-  const password = signal("");
   const busy = signal(false);
   const error = signal("");
 
@@ -32,7 +29,6 @@ function App() {
   function expired() { clearSession(); error.set("登录已过期，请重新登录"); }
 
   function clearSession() {
-    password.set("");
     screen.set("login");
   }
 
@@ -61,18 +57,6 @@ function App() {
     }, "无法加载账户或订阅，请重试");
   }
 
-  function login() {
-    if (!email().trim() || !password()) {
-      error.set("请输入邮箱和密码");
-      return;
-    }
-    void run(async () => {
-      await api.login(email().trim(), password());
-      password.set("");
-      syncScreen();
-    }, "登录或加载订阅失败，请检查账户和网络");
-  }
-
   restore();
   return <View style={{ flex: 1, padding: 20, gap: 12, backgroundColor: "#f7f8f4" }}>
     <Text style={{ fontSize: 26, fontWeight: "bold", color: "#244634" }}>Collect</Text>
@@ -80,13 +64,7 @@ function App() {
     <If when={!!error()}><Text accessibilityLiveRegion="polite">{error()}</Text></If>
     <If when={screen() === "session" && !busy()}><Action label="重新连接" onPress={restore} /></If>
     <If when={screen() === "login"}>
-      <Text>邮箱</Text>
-      <Input accessibilityLabel="邮箱" value={email()} onChange={({ value }) => email.set(value)}
-        autoComplete="email" autoCapitalize="none" keyboardType="email-address" style={field} />
-      <Text>密码</Text>
-      <Input accessibilityLabel="密码" masked value={password()} onChange={({ value }) => password.set(value)}
-        autoComplete="current-password" onSubmit={login} style={field} />
-      <Action label="登录" onPress={login} />
+      <AccountForm onSignedIn={syncScreen} onEdit={() => error.set("")} />
     </If>
     <If when={screen() === "library"}>
       <Library onManage={() => manage("feeds")} onExpired={expired}
