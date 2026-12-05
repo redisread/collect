@@ -5,7 +5,8 @@ export type ManageTab = "feeds" | "folders" | "opml" | "smart" | "settings";
 export interface Route { feed: string; article: string; subscriptions: boolean; starred?: boolean; manage?: ManageTab; query?: string; group?: string; folder?: string; searchFilter?: string }
 
 export function routeParams(address = UrlScheme.url() ?? "") {
-  return new URLSearchParams(address.split("#")[1] ?? "");
+  const fragment = address.indexOf("#");
+  return new URLSearchParams(fragment < 0 ? "" : address.slice(fragment + 1));
 }
 
 export function readRoute(address?: string): Route {

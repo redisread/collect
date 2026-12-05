@@ -60,11 +60,11 @@ export function AccountForm(props: { initialEmail: string; onSignedIn: (email: s
       props.onSignedIn(address);
     } catch (cause) {
       if (version !== modeVersion) return;
-      if (register && cause instanceof RequestError && cause.status < 500 && cause.message !== "请求失败") {
+      if (register && cause instanceof RequestError && cause.message !== "请求失败") {
         error.set(cause.message);
         return;
       }
-      error.set(register ? "注册失败，请检查邮箱或尝试登录" : "登录失败，请检查账户和网络");
+      error.set(register ? "注册失败，请稍后重试" : "登录失败，请检查账户和网络");
     } finally { busy.set(false); }
   }
 
