@@ -1,0 +1,23 @@
+plugins { id 'com.android.application' version '8.9.0' }
+
+android {
+    namespace 'com.jiahongw.collect'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.jiahongw.collect'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1'
+    }
+    buildFeatures { buildConfig true }
+    buildTypes {
+        debug {
+            applicationIdSuffix '.debug'
+            buildConfigField 'String', 'ORIGIN', '"http://127.0.0.1:18728"'
+        }
+        release { buildConfigField 'String', 'ORIGIN', '"https://collect.jiahongw.com"' }
+    }
+    sourceSets.main.assets.srcDir layout.buildDirectory.dir('generated/assets')
+}
+dependencies { implementation files(rootProject.file('build/nsh.aar')) }
