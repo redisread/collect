@@ -320,7 +320,8 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   cleanup(keymap.bind("escape", () => {
     if (menu()) {
       menu.set(false);
-      menuTrigger?.focus();
+      if (wide() || !route().article) menuTrigger?.focus();
+      else detailFocus?.focus();
     } else if (readerTools()) {
       readerTools.set(false);
       toolsTrigger?.focus();
@@ -338,6 +339,8 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       <If when={!wide() && !route().subscriptions && !route().article}>
         <Action label="选择订阅" onPress={() => go({ ...route(), article: "", subscriptions: true })} />
       </If>
+      </If>
+      <If when={wide() || !route().article || menu()}>
       <Action label="更多选项" expanded={menu()} onRef={ref => { menuTrigger = ref; }}
         onPress={() => { readerTools.set(false); menu.set(!menu()); }} />
       </If>
