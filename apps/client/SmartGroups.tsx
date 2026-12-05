@@ -1,3 +1,4 @@
+import { colorScheme } from "nsh";
 import { Choice } from "./Choice";
 import { Input } from "nsh/base";
 import { signal, Text, View } from "nsh";
@@ -10,7 +11,7 @@ const operators = { contains: "包含", equals: "等于", startsWith: "开头是
 function options(values: Record<string, string>) { return Object.entries(values).map(([value,title]) => ({value,title})); }
 function blank(): SmartFolderCondition { return { field: "title", operator: "contains", value: "" }; }
 type Row = SmartFolderCondition & { key: number };
-const fieldStyle = { height: 40, padding: 8, backgroundColor: "#ffffff" };
+const fieldStyle = () => ({ height: 40, padding: 8, backgroundColor: colorScheme() === "dark" ? "#272d29" : "#ffffff" });
 
 export function SmartGroups(props: { feeds: Feed[]; onExpired: () => void }) {
   const groups = signal<SmartGroup[]>([]);
@@ -74,7 +75,7 @@ export function SmartGroups(props: { feeds: Feed[]; onExpired: () => void }) {
     </If>
     <If when={editing() && busy()}><Text>正在保存分组…</Text></If>
     <If when={editing() && !busy()}>
-      <Input accessibilityLabel="分组名称" placeholder="分组名称" value={name()} onChange={({value}) => name.set(value)} style={fieldStyle} />
+      <Input accessibilityLabel="分组名称" placeholder="分组名称" value={name()} onChange={({value}) => name.set(value)} style={fieldStyle()} />
       <Choice accessibilityLabel="条件关系" value={logic()} items={[{value:"AND",title:"满足全部条件"},{value:"OR",title:"满足任一条件"}]} onChange={({value}) => logic.set(value === "OR" ? "OR" : "AND")} />
       <Each of={conditions()} key={row => row.key}>{row => <View style={{ gap: 4 }}>
         <View style={{ flexDirection: "row", gap: 5, flexWrap: "wrap" }}>
@@ -86,7 +87,7 @@ export function SmartGroups(props: { feeds: Feed[]; onExpired: () => void }) {
           }} />
           <Action label="移除条件" onPress={() => conditions.update(rows => rows.filter(c => c.key !== row().key))} />
         </View>
-        <If when={row().field === "feedId" && row().operator === "equals"} else={<Input accessibilityLabel="条件值" placeholder="条件值" value={row().value} onChange={({value}) => change(row(), {value})} style={fieldStyle} />}>
+        <If when={row().field === "feedId" && row().operator === "equals"} else={<Input accessibilityLabel="条件值" placeholder="条件值" value={row().value} onChange={({value}) => change(row(), {value})} style={fieldStyle()} />}>
           <Choice accessibilityLabel="匹配订阅源" value={row().value} placeholder="选择订阅源" items={props.feeds.map(f => ({value:f.id,title:f.title}))} onChange={({value}) => change(row(), {value:value ?? ""})} />
         </If>
       </View>}</Each>

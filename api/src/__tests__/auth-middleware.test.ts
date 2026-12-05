@@ -39,6 +39,15 @@ describe("auth middleware", () => {
     expect(getDb).not.toHaveBeenCalled();
   });
 
+  it("rejects stale settings forms after an account switch", async () => {
+    getSession.mockResolvedValue({ user: { id: "current" } });
+    const app = createApp();
+    for (const [account, status] of [["previous", 409], ["current", 200]] as const) {
+      const response = await app.request("/protected", { headers: { "X-Collect-Account": account } }, env);
+      expect(response.status).toBe(status);
+    }
+  });
+
   it("rejects missing, expired, or invalid cookie sessions", async () => {
     getSession.mockResolvedValue(null);
     const response = await createApp().request("https://collect.jiahongw.com/protected", {}, env);

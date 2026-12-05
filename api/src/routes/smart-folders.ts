@@ -1,7 +1,8 @@
+import { articleOrder, readArticleOrder } from "../lib/article-order";
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
-import { eq, and, desc, asc, inArray } from "drizzle-orm";
+import { eq, and, asc, inArray } from "drizzle-orm";
 import { getDb } from "../db";
 import { smartFolders, articles, feeds } from "../db/schema";
 import type { SmartFolderRules, Article } from "../db/schema";
@@ -189,6 +190,7 @@ smartFoldersRoute.get("/:id/articles", async (c) => {
     // 获取用户所有文章
     const userFeeds = db.select({ id: feeds.id }).from(feeds).where(eq(feeds.userId, userId));
 
+    const orderBy = articleOrder(await readArticleOrder(db, userId));
     const articleList = await db
       .select({
         id: articles.id,
@@ -207,7 +209,7 @@ smartFoldersRoute.get("/:id/articles", async (c) => {
       })
       .from(articles)
       .where(inArray(articles.feedId, userFeeds))
-      .orderBy(desc(articles.publishedAt), desc(articles.id));
+      .orderBy(...orderBy);
 
     // 实时过滤匹配规则的文章
     const matchedArticles = articleList.filter((article) => matchSmartFolder(article as Article, rules));

@@ -5,7 +5,7 @@ import { SearchForm } from "./SearchForm";
 import { Reader } from "./Reader";
 import { readRoute, writeRoute, type Route } from "./navigation";
 
-export function Library(props: { onExpired: () => void; onLogout: () => void; onManage: () => void }) {
+export function Library(props: { onExpired: () => void; onLogout: () => void; onManage: () => void; onSettings: () => void }) {
   const route = signal(readRoute());
   const feeds = signal<Feed[]>([]);
   const groups = signal<SmartGroup[]>([]);
@@ -198,6 +198,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       <Action label="搜索文章" onPress={() => searching.set(!searching())} />
       <Action label="刷新" onPress={refresh} />
       <Action label="管理订阅" onPress={async () => { flushReader?.(); await writes; props.onManage(); }} />
+      <Action label="个人设置" onPress={async () => { flushReader?.(); await writes; props.onSettings(); }} />
       <Action label="退出登录" onPress={async () => { flushReader?.(); await writes; props.onLogout(); }} />
       <If when={!wide() && !route().subscriptions && !route().article}>
         <Action label="选择订阅" onPress={() => go({ ...route(), article: "", subscriptions: true })} />

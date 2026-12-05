@@ -39,12 +39,12 @@ export class RequestError extends Error {
   }
 }
 
-async function request<T>(path: string, method = "GET", data?: object, keepalive = false): Promise<T> {
+async function request<T>(path: string, method = "GET", data?: object, keepalive = false, account?: string): Promise<T> {
   const response = await fetch("/api/" + path, {
     method,
     keepalive,
     credentials: "same-origin",
-    headers: data ? { "Content-Type": "application/json" } : undefined,
+    headers: { ...(data ? { "Content-Type": "application/json" } : {}), ...(account ? { "X-Collect-Account": account } : {}) },
     body: data ? JSON.stringify(data) : undefined,
   });
   if (!response.ok) {
@@ -54,13 +54,30 @@ async function request<T>(path: string, method = "GET", data?: object, keepalive
   return await response.json() as T;
 }
 
-async function data<T>(path: string, method = "GET", payload?: object, keepalive = false) {
-  const result = await request<{success: boolean; data: T}>(path, method, payload, keepalive);
+async function data<T>(path: string, method = "GET", payload?: object, keepalive = false, account?: string) {
+  const result = await request<{success: boolean; data: T}>(path, method, payload, keepalive, account);
   if (!result.success) throw new Error("请求失败");
   return result.data;
 }
 
+export interface Preferences { articleSortOrder: "asc" | "desc"; articleRetentionDays: number }
+export interface Profile { id: string; name: string; email: string; image: string | null }
+export interface RetentionPreview { days: number; previousDays: number; count: number }
+
 export const api = {
+  preferences: (account: string) => data<Preferences>("settings", "GET", undefined, false, account),
+  saveSort: (account: string, articleSortOrder: Preferences["articleSortOrder"]) => data<Pick<Preferences,"articleSortOrder">>("settings/article-sort", "PUT", { articleSortOrder }, false, account),
+  previewRetention: (account: string, days: number) => data<RetentionPreview>("settings/retention/preview", "POST", { days }, false, account),
+  saveRetention: (account: string, preview: RetentionPreview, confirmed: boolean) => data<Pick<Preferences,"articleRetentionDays">>("settings/retention", "PUT", { days: preview.days, previousDays: preview.previousDays, confirmed }, false, account),
+  profile: () => data<Profile>("profile"),
+  rename: (account: string, name: string) => data<Profile>("profile", "PUT", { name }, false, account),
+  removeAvatar: (account: string) => data<Profile>("profile/avatar", "DELETE", undefined, false, account),
+  uploadAvatar: async (account: string, bytes: Uint8Array) => {
+    const response = await fetch("/api/profile/avatar", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "image/png", "X-Collect-Account": account }, body: new Uint8Array(bytes).buffer });
+    const result = await response.json() as { success: boolean; data: Profile; error?: string };
+    if (!response.ok || !result.success) throw new RequestError(response.status, result.error || "头像上传失败");
+    return result.data;
+  },
   session: () => request<{user?: object} | null>("auth/get-session"),
   login: (email: string, password: string) => request("auth/sign-in/email", "POST", { email, password }),
   logout: () => request("auth/sign-out", "POST", {}),

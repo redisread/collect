@@ -47,6 +47,11 @@ export const authMiddleware = createMiddleware<{
     return c.json({ success: false, error: "Unauthorized" }, 401);
   }
 
+  // A settings form may outlive its cookie session in a second browser tab.
+  const expected = headers.get("X-Collect-Account");
+  if (expected && expected !== userId) {
+    return c.json({ success: false, error: "账号已切换，请重新加载设置" }, 409);
+  }
   c.set("userId", userId);
   await next();
 });
