@@ -78,9 +78,16 @@ final class CollectUITests: XCTestCase {
     let later = app.sheets.buttons.matching(
       NSPredicate(format: "label IN %@", ["以后", "稍后", "Not Now", "Later"])
     ).firstMatch
-    if later.waitForExistence(timeout: 20) { later.tap() }
+    if later.waitForExistence(timeout: 20) {
+      later.tap()
+      // The system can retain the accessibility element after dismissing the sheet.
+      _ = later.waitForNonExistence(timeout: 10)
+    }
     article.tap()
     let favorite = app.buttons["收藏"]
+    if !favorite.waitForExistence(timeout: 5), article.exists && article.isHittable {
+      article.tap()
+    }
     XCTAssertTrue(favorite.waitForExistence(timeout: 10), app.debugDescription)
     let id = try XCTUnwrap(fixture["id"] as? String)
     var cache = try await control("cache")
