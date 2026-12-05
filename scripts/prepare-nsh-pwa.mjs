@@ -1,4 +1,5 @@
-import { cp, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { cp, readdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { spawnSync } from "node:child_process";
@@ -26,7 +27,17 @@ const appleMetadata = `<link rel="icon" type="image/svg+xml" href="/collect.svg"
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Collect">`;
+const entries = (await readdir(output)).sort();
 let html = await readFile(path, "utf8");
+// NSH's prefetch script starts the Wasm request, and the glue imports the
+// browser host after compilation. Let the HTML scanner start both requests.
+const wasm = entries.find(name => /^nsh\.[0-9a-f]{10}\.wasm$/.test(name) && html.includes(`"${name}"`));
+const browser = entries.find(name => /^browser\.[0-9a-f]{10}$/.test(name));
+const preloads = [
+  wasm && `<link rel="preload" as="fetch" crossorigin href="./${wasm}">`,
+  browser && `<link rel="modulepreload" href="./${browser}/runtime.js">`,
+].filter(link => link && !html.includes(link));
+if (preloads.length) html = html.replace("<head>", "<head>\n" + preloads.join("\n"));
 if (!html.includes('name="apple-mobile-web-app-title"')) {
   html = html.replace("</head>", appleMetadata + "\n</head>");
 }
@@ -52,6 +63,16 @@ for (const [page, fragment] of Object.entries({
   await writeFile(join(output, page + ".html"),
     `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${target}"><title>Collect</title><a href="${target}">打开 Collect</a></html>\n`);
 }
+// NSH 0.8.1 names public modules with the first ten hex digits of their SHA-256.
+// Match the canonical URL only. The server negotiates encoded representations.
+let headers = (await readFile(join(root, "frontend/public/_headers"), "utf8")).trimEnd() + "\n";
+for (const name of entries) {
+  const match = /^[\w~-]+\.([0-9a-f]{10})\.(?:js|css|wasm|bin)$/.exec(name);
+  if (!match) continue;
+  const digest = createHash("sha256").update(await readFile(join(output, name))).digest("hex");
+  if (digest.startsWith(match[1])) headers += `/${name}\n  Cache-Control: public, max-age=31536000, immutable\n`;
+}
+await writeFile(join(output, "_headers"), headers);
 const build = spawnSync(process.execPath, [join(root, "frontend/scripts/build-pwa.mjs"), output], {
   stdio: "inherit",
 });

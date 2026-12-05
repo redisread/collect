@@ -51,6 +51,6 @@ candidate="$work/package/Collect"
 for name in index.html login.html register.html settings.html translations.html sw.js manifest.webmanifest; do
   [[ -s "$candidate/$name" ]] || { printf 'Missing NSH asset %s\n' "$name" >&2; exit 1; }
 done
-cp "$assets/_headers" "$assets/.assetsignore" "$candidate/"
+cp "$assets/.assetsignore" "$candidate/"
 mv "$assets" "$work/astro-client"
 mv "$candidate" "$assets"
