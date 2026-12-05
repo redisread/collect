@@ -1,4 +1,17 @@
-import { UrlScheme } from "nsh";
+import { UrlScheme, type KeyEvent, type ViewRef } from "nsh";
+
+export function verticalKeys(step?: (direction: number) => void) {
+  if (!step) return {};
+  return { captureKeys: ["ArrowUp", "ArrowDown"], onKeyDown: (event: KeyEvent) => {
+    if (event.key === "ArrowUp") step(-1);
+    if (event.key === "ArrowDown") step(1);
+  } };
+}
+
+export function focusRow(ref?: ViewRef) {
+  ref?.focus();
+  ref?.reveal({ vertical: "nearest", animated: false });
+}
 
 export type ManageTab = "feeds" | "folders" | "opml" | "smart" | "settings" | "history";
 

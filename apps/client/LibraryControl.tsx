@@ -1,6 +1,8 @@
 import { Canvas, Path2D, Text, View, type ViewRef } from "nsh";
 import { accent, foreground, keyboardFocusRing, muted, selection } from "./appearance";
 
+import { verticalKeys } from "./navigation";
+
 const paths = {
   library: "M3 3h3v12H3z M9 3h2v12H9z M13 4l2-1 3 11-2 1z",
   later: "M16 9a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M9 5v4l3 2",
@@ -13,10 +15,11 @@ const paths = {
 
 export function LibraryControl(props: {
   label: string; name?: string; icon?: keyof typeof paths; expanded?: boolean; selected?: boolean;
-  fill?: boolean; nested?: boolean; compact?: boolean; onPress: () => void; onRef?: (ref: ViewRef) => void;
+  fill?: boolean; nested?: boolean; compact?: boolean; onPress: () => void; onStep?: (direction: number) => void; onRef?: (ref: ViewRef) => void;
 }) {
   return <View role="button" ref={ref => props.onRef?.(ref)} accessibilityLabel={props.name ?? props.label}
-    accessibilityState={{ expanded: props.expanded, selected: props.selected }}
+    accessibilityState={{ expanded: props.expanded, current: props.selected ? "page" : undefined }}
+    {...verticalKeys(props.onStep)}
     onPress={props.onPress} focusVisibleStyle={keyboardFocusRing()}
     style={{ flex: props.fill ? 1 : undefined, minWidth: 0, minHeight: props.compact ? 34 : 40,
       flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 5,

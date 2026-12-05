@@ -1,19 +1,17 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { installFixture, articles, title, second, other, body, city, design, cityFeed, designFeed } from './library.fixture.mjs';
 
 // Start scripts/preview-nsh-web.sh as in docs/decisions/0002-nsh-client.md, then run
 // pnpm --filter frontend test:library. PORT selects the preview; CHROME_BIN selects Chromium.
 // Only assets come from the preview. Every browser context gets its own API fixture.
 const origin = `http://127.0.0.1:${process.env.PORT || 8437}`;
-const title = '沿着旧河道穿过街区：为散步、停留和雨天的公共生活留出空间';
-const second = '雨后的步行地图';
-const other = '小型编辑部的中文排印手记';
-const body = '清晨的第一班渡船靠岸时，记录员沿着堤边走了一圈。';
-const city = '城市观察';
-const design = '设计与技术';
-const cityFeed = '街角周刊';
-const designFeed = '中文排印与无障碍交互设计观察通讯';
+// Set SCREENSHOT_DIR to capture this same fixture instead of running layout assertions.
+const screenshotDir = process.env.SCREENSHOT_DIR;
+const regression = screenshotDir ? test.skip : test;
 
 let browser;
 before(async () => {
@@ -24,7 +22,7 @@ after(() => browser?.close());
 
 async function library(t, width = 1557) {
   const mobile = width < 900;
-  const context = await browser.newContext({ viewport: { width, height: 844 }, locale: 'zh-CN',
+  const context = await browser.newContext({ viewport: { width, height: mobile ? (width === 320 ? 700 : 844) : 841 }, locale: 'zh-CN',
     deviceScaleFactor: mobile ? 1 : 2, isMobile: mobile, hasTouch: mobile, serviceWorkers: 'block' });
   t.after(() => context.close());
   const page = await context.newPage();
@@ -35,40 +33,7 @@ async function library(t, width = 1557) {
   page.on('response', response => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
   t.after(() => assert.deepEqual(errors, []));
 
-  const folders = [{ id: 'city', name: city }, { id: 'design', name: design }];
-  const feeds = [{ id: 'weekly', folderId: 'city', title: cityFeed },
-    { id: 'maps', folderId: 'city', title: '步行通讯' }, { id: 'type', folderId: 'design', title: designFeed }];
-  const rows = [title, second, other].map((title, i) => ({ id: `a${i + 1}`, title, feedId: feeds[i].id,
-    isRead: false, isStarred: false, isReadLater: false }));
-  const calls = [];
-  await context.route(`${origin}/api/**`, async route => {
-    const request = route.request();
-    const { pathname, searchParams } = new URL(request.url());
-    const method = request.method();
-    calls.push(`${method} ${pathname}`);
-    if (pathname === '/api/auth/get-session') return route.fulfill({ json: { user: { id: 'reader' } } });
-    let data;
-    if (method === 'GET' && pathname === '/api/feeds') data = feeds;
-    else if (method === 'GET' && pathname === '/api/folders') data = folders;
-    else if (method === 'GET' && pathname === '/api/smart-folders') data = [];
-    else if (method === 'GET' && ['/api/articles', '/api/articles/search'].includes(pathname)) {
-      const articles = rows.filter(row => (!searchParams.has('folderId') ||
-        feeds.some(feed => feed.id === row.feedId && feed.folderId === searchParams.get('folderId'))) &&
-        (!searchParams.has('feedId') || row.feedId === searchParams.get('feedId')) &&
-        (!searchParams.has('filter') || (searchParams.get('filter') === 'starred' && row.isStarred)) &&
-        row.title.includes(searchParams.get('q') || ''));
-      data = { articles, total: articles.length };
-    } else if (method === 'GET' && pathname.startsWith('/api/annotations/article/')) data = [];
-    else {
-      const row = rows.find(row => pathname === `/api/articles/${row.id}`);
-      if (row && method === 'GET') row.isRead = true;
-      else if (row && method === 'PUT' && typeof request.postDataJSON()?.isStarred === 'boolean') {
-        row.isStarred = request.postDataJSON().isStarred;
-      } else return route.fulfill({ status: 404, json: { error: `Unexpected ${method} ${pathname}` } });
-      data = { ...row, content: `<p>${body}</p>`, url: `${origin}/sample/${row.id}`, readingProgress: 0 };
-    }
-    return route.fulfill({ json: { success: true, data } });
-  });
+  const calls = await installFixture(context, origin);
   await page.goto(origin);
   const button = name => page.getByRole('button', { name, exact: true });
   await button(second).waitFor();
@@ -84,7 +49,7 @@ function between(value, low, high, label) {
   assert.ok(value >= low && value <= high, `${label}: ${value}px (expected ${low}–${high}px)`);
 }
 
-test('desktop index expands into the available space and opens a three-column reader on demand', async t => {
+regression('desktop index expands into the available space and opens a three-column reader on demand', async t => {
   const { page, button, calls } = await library(t);
   const rail = await button('全部文章').boundingBox();
   const index = await button(title).boundingBox();
@@ -94,7 +59,7 @@ test('desktop index expands into the available space and opens a three-column re
   between(index.width, 950, 1010, 'index row');
   assert.ok(rail.x + rail.width <= index.x);
   await button(title).click();
-  const paragraph = page.getByLabel(body, { exact: true });
+  const paragraph = page.getByLabel(body, { exact: true }).first();
   await paragraph.waitFor();
   const list = await button(`${title}，当前文章`).boundingBox();
   const reader = await paragraph.boundingBox();
@@ -106,7 +71,7 @@ test('desktop index expands into the available space and opens a three-column re
   assert.equal((await button(title).boundingBox()).width, index.width);
 });
 
-test('folder disclosure is independent of filtering and survives reader and history navigation', async t => {
+regression('folder disclosure is independent of filtering and survives reader and history navigation', async t => {
   const { page, button, calls } = await library(t);
   const a = button(`${city}文件夹`), b = button(`${design}文件夹`);
   await button(designFeed).waitFor();
@@ -125,12 +90,12 @@ test('folder disclosure is independent of filtering and survives reader and hist
   assert.deepEqual(calls, start);
   assert.equal(page.url(), url);
   await button(`查看文件夹：${city}`).click();
-  await page.waitForURL('**/#folder=city');
+  await page.waitForURL('**/#folder=g0');
   await button(other).waitFor({ state: 'hidden' });
   await button(second).waitFor();
   neverOpened(calls);
   await button(title).click();
-  await page.getByText(body, { exact: true }).waitFor();
+  await page.getByLabel(body, { exact: true }).first().waitFor();
   await page.keyboard.press('j');
   await button(`${second}，当前文章`).waitFor();
   await page.goBack();
@@ -138,13 +103,13 @@ test('folder disclosure is independent of filtering and survives reader and hist
   await button('返回列表').click();
   assert.equal(await b.getAttribute('aria-expanded'), 'false');
   await button(cityFeed).click();
-  await page.waitForURL('**/#feed=weekly');
+  await page.waitForURL('**/#feed=f0-0');
   await button(title).waitFor();
   await button(second).waitFor({ state: 'hidden' });
   assert.equal(await b.getAttribute('aria-expanded'), 'false');
 });
 
-test('bookmark survives reload, search narrows the list, browser Back restores it', async t => {
+regression('bookmark survives reload, search narrows the list, browser Back restores it', async t => {
   const { page, button } = await library(t);
   await button(title).click();
   await button('收藏').click();
@@ -168,6 +133,60 @@ test('bookmark survives reload, search narrows the list, browser Back restores i
   await button(other).waitFor();
 });
 
+regression('a second account sees its own expanded folders in the same tab', async t => {
+  const { page, button } = await library(t);
+  const folder = button(`${city}文件夹`);
+  await folder.click();
+  await button(cityFeed).waitFor({ state: 'hidden' });
+  await button('更多选项').click();
+  await button('退出登录').click();
+  await page.getByRole('textbox', { name: '邮箱', exact: true }).fill('reader-b@example.test');
+  await page.locator('input[type="password"]').fill('local-preview');
+  await button('登录').click();
+  await button(cityFeed).waitFor();
+  assert.equal(await folder.getAttribute('aria-expanded'), 'true');
+});
+
+regression('sidebar arrows move focus only and the active scope is announced', async t => {
+  const { page, button, calls } = await library(t);
+  const all = button('全部文章'), later = button('稍后读'), view = button(`查看文件夹：${city}`);
+  const current = async locator => (await locator.getAttribute('aria-current')) === 'page';
+  await view.waitFor();
+  assert.ok(await current(all));
+  assert.ok(!await current(view));
+  const before = [...calls], start = page.url();
+  await all.press('ArrowDown');
+  assert.ok(await later.evaluate(el => el === document.activeElement), '↓ focuses 稍后读');
+  await page.keyboard.press('ArrowUp');
+  assert.ok(await all.evaluate(el => el === document.activeElement), '↑ focuses 全部文章');
+  await button(title).press('ArrowDown');
+  assert.ok(await button(second).evaluate(el => el === document.activeElement), '↓ focuses the next title without opening it');
+  assert.deepEqual(calls, before);
+  assert.equal(page.url(), start);
+  await view.click();
+  await page.waitForURL('**/#folder=g0');
+  assert.ok(await current(view));
+  assert.ok(!await current(all));
+});
+
+regression('J and 下一篇 keep the current article row visible down a long list', async t => {
+  const { page, button } = await library(t);
+  await button(title).click();
+  for (const [i, article] of articles.slice(0, 18).entries()) {
+    if (i % 2) await page.keyboard.press('j');
+    else if (i) await button('下一篇').click();
+    const row = button(`${article.isStarred ? '★ ' : ''}${article.title}，当前文章`);
+    await row.waitFor();
+    await button('收藏').or(button('取消收藏')).waitFor();
+    // Playwright visibility alone includes rows outside a nested scrollport.
+    const ratio = await row.evaluate(el => new Promise(resolve => {
+      const observer = new IntersectionObserver(([entry]) => { observer.disconnect(); resolve(entry.intersectionRatio); });
+      observer.observe(el);
+    }));
+    assert.ok(ratio >= 0.99, `Article ${article.id} is only ${Math.round(ratio * 100)}% visible`);
+  }
+});
+
 // The NSH root clips overflow. Document scrollWidth alone misses truncated controls.
 function clippedContent(page, width) {
   return page.getByRole('button').or(page.getByLabel(body, { exact: true })).evaluateAll((elements, width) => elements.flatMap(el => {
@@ -182,7 +201,7 @@ function clippedContent(page, width) {
 }
 
 for (const width of [320, 390]) {
-  test(`${width}px touch library keeps list, subscriptions and reader content inside the viewport`, async t => {
+  regression(`${width}px touch library keeps list, subscriptions and reader content inside the viewport`, async t => {
     const { page, button, calls } = await library(t, width);
     const clipped = {};
     async function check(screen) {
@@ -202,11 +221,38 @@ for (const width of [320, 390]) {
     await button(other).waitFor({ state: 'hidden' });
     neverOpened(calls);
     await button(title).tap();
-    await page.getByText(body, { exact: true }).waitFor();
+    await page.getByLabel(body, { exact: true }).first().waitFor();
     await check('reader');
     await button('返回列表').tap();
     await button('选择订阅').tap();
     assert.equal(await folder.getAttribute('aria-expanded'), 'false');
     assert.deepEqual(clipped, {}, `Clipped at ${width}px: ${JSON.stringify(clipped)}`);
   });
+}
+
+if (screenshotDir) {
+  for (const width of [1557, 320, 390]) {
+    test(`capture ${width}px library`, async t => {
+      const { page, button } = await library(t, width);
+      await mkdir(screenshotDir, { recursive: true });
+      const save = screen => page.screenshot({ path: join(screenshotDir, `${width}-${screen}.png`), animations: 'disabled' });
+      if (width === 1557) await button(designFeed).waitFor();
+      await save('list');
+      if (width < 900) await button('选择订阅').tap();
+      await button(cityFeed).waitFor();
+      if (width < 900) await save('subscriptions');
+      const folder = button(`${city}文件夹`);
+      if (await folder.count()) {
+        await folder.click();
+        await button(cityFeed).waitFor({ state: 'hidden' });
+        await save('collapsed');
+        await folder.click();
+        await button(cityFeed).waitFor();
+      } else t.diagnostic('This build has no folder disclosure control');
+      if (width < 900) await page.goBack();
+      await button(title).click();
+      await page.getByLabel(body, { exact: true }).first().waitFor();
+      await save('reader');
+    });
+  }
 }

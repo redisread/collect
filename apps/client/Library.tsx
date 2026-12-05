@@ -1,6 +1,6 @@
 import { compactArticle } from "../../api/src/lib/compact-article";
 import { divider, foreground, muted, paper, sidebar } from "./appearance";
-import { cleanup, keymap, Scroll, signal, Storage, Text, UrlScheme, View, windowSize } from "nsh";
+import { cleanup, computed, keymap, Scroll, signal, Storage, Text, UrlScheme, View, windowSize } from "nsh";
 import { api, type Article, type CompactArticle, type Feed, type Folder, type SmartGroup, RequestError } from "./api";
 import { LibraryControl } from "./LibraryControl";
 import { ArticleRow } from "./ArticleRow";
@@ -10,7 +10,7 @@ import { SearchForm } from "./SearchForm";
 import { translateInBrowser } from "../../frontend/src/lib/translate-browser";
 import { ArticleDocument } from "./ArticleDocument";
 import { Reader } from "./Reader";
-import { readRoute, writeRoute, type Route } from "./navigation";
+import { focusRow, readRoute, writeRoute, type Route } from "./navigation";
 
 export function Library(props: { onExpired: () => void; onLogout: () => void; onManage: () => void; onSettings: () => void }) {
   const route = signal(readRoute());
@@ -40,29 +40,61 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     if (next.has(id)) next.delete(id); else next.add(id);
     collapsed.set(next);
   }
+  const sections = computed(() => [...folders(), { id: "", name: "未分类" }].map(folder => ({
+    ...folder, feeds: feeds().filter(feed => (feed.folderId ?? "") === folder.id),
+  })));
+  function scopeKey(r: Route) {
+    if (r.query) return "query:" + r.query;
+    if (r.group) return "group:" + r.group;
+    if (r.feed) return "feed:" + r.feed;
+    if (r.folder) return "folder:" + r.folder;
+    return r.searchFilter || (r.starred ? "starred" : "all");
+  }
+  const links = computed(() => [
+    { key: "all", icon: "library" as const, label: "全部文章", open: () => list("", false) },
+    { key: "read_later", icon: "later" as const, label: "稍后读", open: () => go({ feed: "", article: "", subscriptions: false, searchFilter: "read_later" }) },
+    { key: "starred", icon: "star" as const, label: "我的收藏", open: () => list("", true) },
+    ...groups().map(g => ({ key: "group:" + g.id, icon: "group" as const, label: g.name,
+      open: () => go({ group: g.id, feed: "", article: "", subscriptions: false }) })),
+  ]);
+  const currentScope = computed(() => scopeKey(route()));
   function listTitle() {
     const r = route();
     if (r.query) return "搜索：" + r.query;
-    if (r.group) return groups().find(g => g.id === r.group)?.name ?? "智能分组";
+    if (r.feed) return feeds().find(f => f.id === r.feed)?.title ?? "订阅";
     if (r.folder) return folders().find(f => f.id === r.folder)?.name ?? "文件夹";
-    if (r.searchFilter === "read_later") return "稍后读";
-    if (r.starred) return "我的收藏";
-    return feeds().find(f => f.id === r.feed)?.title ?? "全部文章";
+    return links().find(link => link.key === currentScope())?.label ?? (r.group ? "智能分组" : "未读");
   }
-  const allArticles = () => !route().query && !route().group && !route().folder && !route().searchFilter && !route().starred && !route().feed;
+  const directoryRefs = new Map<string, ViewRef>();
+  const directoryOrder = computed(() => [...links().map(link => link.key), ...sections().flatMap(folder => [
+    "disclose:" + folder.id, ...(collapsed().has(folder.id) ? [] : folder.feeds.map(feed => "feed:" + feed.id)),
+  ])]);
+  function directoryFocus(id: string) {
+    return {
+      onRef: (ref: ViewRef) => directoryRefs.set(id, ref),
+      onStep: (delta: number) => {
+        const order = directoryOrder();
+        focusRow(directoryRefs.get(order[order.indexOf(id) + delta]));
+      },
+    };
+  }
   let generation = 0;
   let loadedFeed: string | undefined;
   let page = 1;
   const help = signal(false), dragging = signal("");
   const dropZones = new Map<string, ViewRef>();
-  let sidebarFocus: ViewRef | undefined;
   let pendingDetailFocus = "";
   let detailFocus: ViewRef | undefined;
   const rowFocus = new Map<string,ViewRef>();
+  function moveRowFocus(id: string, direction: number) {
+    const rows = articles();
+    const next = rows[rows.findIndex(row => row.id === id) + direction];
+    if (next) focusRow(rowFocus.get(next.id));
+  }
   function column(index: number) {
     if (index === 1) {
       if (!wide()) go({...route(),article:"",subscriptions:true});
-      sidebarFocus?.focus();
+      directoryRefs.get("all")?.focus();
     } else if (index === 2) {
       if (!wide()) list();
       rowFocus.get(active()?.id ?? articles()[0]?.id)?.focus();
@@ -182,6 +214,9 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     } finally {
       if (ticket === generation) {
         loading.set(false);
+        if (wide() && target.article) {
+          rowFocus.get(target.article)?.reveal({ vertical: "nearest", animated: false });
+        }
         if (returnFocus && !target.article && !target.subscriptions) {
           const id = articles().some(item => item.id === returnFocus) ? returnFocus : articles()[0]?.id;
           returnFocus = "";
@@ -395,21 +430,19 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
         <View style={{ width: wide() ? railWidth() : "100%", paddingHorizontal: 12, paddingTop: wide() ? 20 : 8,
           backgroundColor: sidebar(), borderEndWidth: wide() ? 1 : 0, borderEndColor: divider() }}>
           <Scroll style={{ flex: 1 }}><View style={{ paddingBottom: 20 }}>
-            <LibraryControl icon="library" onRef={ref => { sidebarFocus = ref; }} label="全部文章" selected={allArticles()} onPress={() => list("", false)} />
-            <LibraryControl icon="later" label="稍后读" selected={!route().query && route().searchFilter === "read_later"} onPress={() => go({feed:"",article:"",subscriptions:false,searchFilter:"read_later"})} />
-            <LibraryControl icon="star" label="我的收藏" selected={!!route().starred} onPress={() => list("", true)} />
-            <Each of={groups()} key={group => group.id}>{group => <LibraryControl icon="group" selected={route().group === group().id} label={group().name} onPress={() => go({ group: group().id, feed: "", article: "", subscriptions: false })} />}</Each>
+            <Each of={links()} key={link => link.key}>{link => <LibraryControl {...directoryFocus(link().key)}
+              icon={link().icon} label={link().label} selected={currentScope() === link().key} onPress={() => link().open()} />}</Each>
             <Text style={{ color: muted(), marginTop: 24, marginBottom: 6, paddingHorizontal: 10, fontSize: 13, fontWeight: 600 }}>订阅</Text>
-            <Each of={[...folders(), { id: "", name: "未分类" }]} key={folder => folder.id}>{folder => <View>
+            <Each of={sections()} key={folder => folder.id}>{folder => <View>
               <View ref={ref => dropZones.set(folder().id, ref)} style={{ flexDirection: "row", alignItems: "center" }}>
-                <LibraryControl fill icon="folder" label={folder().name} name={folder().name + "文件夹"}
+                <LibraryControl {...directoryFocus("disclose:" + folder().id)} fill icon="folder" label={folder().name} name={folder().name + "文件夹"}
                   expanded={!collapsed().has(folder().id)} onPress={() => toggleFolder(folder().id)} />
                 <If when={!!folder().id}><LibraryControl compact label="查看" name={"查看文件夹：" + folder().name}
-                  selected={route().folder === folder().id && !route().query} onPress={() => go({feed:"",folder:folder().id,article:"",subscriptions:false})} /></If>
+                  onStep={directoryFocus("disclose:" + folder().id).onStep} selected={currentScope() === "folder:" + folder().id} onPress={() => go({feed:"",folder:folder().id,article:"",subscriptions:false})} /></If>
               </View>
               <If when={!collapsed().has(folder().id)}>
-                <Each of={feeds().filter(feed => (feed.folderId ?? "") === folder().id)} key={feed => feed.id}>{feed => <View {...feedGesture(feed().id)}>
-                  <LibraryControl nested compact={wide()} selected={!route().query && route().feed === feed().id} label={feed().title} onPress={() => { if (!dragging()) list(feed().id, false); }} />
+                <Each of={folder().feeds} key={feed => feed.id}>{feed => <View {...feedGesture(feed().id)}>
+                  <LibraryControl {...directoryFocus("feed:" + feed().id)} nested compact={wide()} selected={currentScope() === "feed:" + feed().id} label={feed().title} onPress={() => { if (!dragging()) list(feed().id, false); }} />
                 </View>}</Each>
               </If>
             </View>}</Each>
@@ -427,7 +460,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
           </View>
           <Scroll style={{ flex: 1 }}><View>
             <If when={!loading() && !error() && !articles().length}><Text style={{ color: foreground() }}>暂无文章</Text></If>
-            <Each of={articles()}>{row => <ArticleRow layout={wide() && !inColumns() ? "index" : "compact"} selected={route().article === row().id} source={feeds().find(f => f.id === row().feedId)?.title} onRef={ref => rowFocus.set(row().id, ref)} article={row()} onFlag={field=>flag(field,row())} onOpen={() => open(row().id)} />}</Each>
+            <Each of={articles()} key={article => article.id}>{row => <ArticleRow layout={wide() && !inColumns() ? "index" : "compact"} selected={route().article === row().id} source={feeds().find(f => f.id === row().feedId)?.title} onRef={ref => rowFocus.set(row().id, ref)} article={row()} onStep={direction => moveRowFocus(row().id, direction)} onFlag={field=>flag(field,row())} onOpen={() => open(row().id)} />}</Each>
             <If when={articles().length < total()}><Action label="加载更多" onPress={more} /></If>
           </View></Scroll>
           </View>

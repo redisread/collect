@@ -58,7 +58,9 @@ it("keeps the packaged host and every action out of layout before JS and on an i
 // jsdom does not lay out boxes. Measure the packaged styles in an actual 320px viewport.
 const chrome = [process.env.CHROME_BIN, "/usr/bin/google-chrome", "/usr/bin/chromium",
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find(path => path && existsSync(path));
-it.skipIf(!chrome)("reserves space for wrapped actions at 320px and follows the reader's appearance", () => {
+// Let the child deadline fire first, with a margin for parsing and profile cleanup on CI.
+const chromeTimeoutMs = 20_000;
+it.skipIf(!chrome)("reserves space for wrapped actions at 320px and follows the reader's appearance", { timeout: chromeTimeoutMs + 5_000 }, () => {
   const dir = mkdtempSync(join(tmpdir(), "collect-pwa-layout-"));
   try {
     const host = control("pwa").outerHTML;
@@ -89,8 +91,9 @@ it.skipIf(!chrome)("reserves space for wrapped actions at 320px and follows the 
         frame.srcdoc = ${JSON.stringify(child)};
       </script>`);
     const output = execFileSync(chrome!, ["--headless", "--disable-gpu", "--disable-background-networking",
+      "--no-first-run", "--no-default-browser-check", "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND",
       `--user-data-dir=${join(dir, "profile")}`, "--dump-dom", pathToFileURL(file).href],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 20000 });
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: chromeTimeoutMs });
     const result = JSON.parse(new DOMParser().parseFromString(output, "text/html").querySelector("output")!.textContent!);
     expect(result).toMatchObject({ width: 320, visible: true, fits: true, bottom: 568,
       light: "rgb(246, 246, 248)", dark: "rgb(22, 23, 24)" });
