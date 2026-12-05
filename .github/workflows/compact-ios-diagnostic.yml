@@ -1,0 +1,57 @@
+name: Diagnostic only - iPhone first subscription navigation
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, converted_to_draft]
+    paths: ['.github/workflows/compact-ios-diagnostic.yml', 'scripts/diagnostics/compact-ios-*']
+permissions:
+  contents: read
+jobs:
+  paired:
+    if: github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'diag/compact-ios-runner-pairs'
+    runs-on: macos-26
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mode: fresh-ui, first: base, second: candidate }
+          - { mode: after-unit-host, first: candidate, second: base }
+    name: Compare pinned revisions (${{ matrix.mode }})
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: diagnostic
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 5b6e08ffdd5fc8af95a0b3f77951df5a4a881553
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: d9740913fd2d237604d43dc1e18b1d73c2f08d2c
+          path: candidate
+          persist-credentials: false
+      - name: Require the failed run's Xcode and simulator runtime
+        id: toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'Hosted image: %s %s; macOS %s; %s\n' "$ImageOS" "$ImageVersion" "$(sw_vers -productVersion)" "$(uname -m)" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ $(uname -m) == arm64 ]]
+          for app in /Applications/Xcode*.app; do
+            export DEVELOPER_DIR="$app/Contents/Developer"
+            if [[ $(xcodebuild -version) == $'Xcode 26.6\nBuild version 17F113' ]]; then break; fi
+          done
+          xcodebuild -version | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ $(xcodebuild -version) == $'Xcode 26.6\nBuild version 17F113' ]]
+          xcrun simctl list runtimes | tee -a "$GITHUB_STEP_SUMMARY"
+          runtime=$(xcrun simctl list runtimes -j | jq -er '[.runtimes[] | select(.isAvailable and .buildversion == "23E254a" and (.identifier | contains(".iOS-")))] | if length == 1 then .[0].identifier else error("Missing/ambiguous iOS 26.4.1 runtime build 23E254a; no substitution") end')
+          printf 'DEVELOPER_DIR=%s\nDIAG_RUNTIME=%s\n' "$DEVELOPER_DIR" "$runtime" >> "$GITHUB_ENV"
+      - name: First isolated fixture (${{ matrix.first }})
+        run: bash diagnostic/scripts/diagnostics/compact-ios-case.sh ${{ matrix.mode }} ${{ matrix.first }}
+      - name: Second isolated fixture (${{ matrix.second }})
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: bash diagnostic/scripts/diagnostics/compact-ios-case.sh ${{ matrix.mode }} ${{ matrix.second }}
