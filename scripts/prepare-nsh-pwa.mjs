@@ -1,5 +1,6 @@
 import { cp, readFile, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -22,11 +23,28 @@ const controls = `<aside aria-label="应用安装与更新" style="position:fixe
 <span id="collect-pwa-status" role="status"></span></aside>
 <script type="module" src="/collect-pwa.js"></script>`;
 const html = await readFile(path, "utf8");
-if (!html.includes('id="collect-install"'))
-  await writeFile(
-    path,
-    html.replace('lang="en"', 'lang="zh-CN"').replace("</body>", controls + "</body>"),
-  );
+const finalHtml = html.includes('id="collect-install"')
+  ? html
+  : html.replace('lang="en"', 'lang="zh-CN"').replace("</body>", controls + "</body>");
+const bytes = Buffer.from(finalHtml);
+await Promise.all([
+  writeFile(path, bytes),
+  writeFile(path + ".br", brotliCompressSync(bytes)),
+  writeFile(path + ".gz", gzipSync(bytes)),
+]);
+
+// These pages exist only in the NSH asset package. Relative runtime assets
+// continue to load from the canonical root after following an old bookmark.
+for (const [page, fragment] of Object.entries({
+  login: "",
+  register: "#auth=register",
+  settings: "#manage=settings",
+  translations: "#manage=history",
+})) {
+  const target = "/" + fragment;
+  await writeFile(join(output, page + ".html"),
+    `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${target}"><title>Collect</title><a href="${target}">打开 Collect</a></html>\n`);
+}
 const build = spawnSync(process.execPath, [join(root, "frontend/scripts/build-pwa.mjs"), output], {
   stdio: "inherit",
 });

@@ -1,3 +1,4 @@
+import { foreground, inputColors } from "./appearance";
 import { cleanup, colorScheme, Scroll, signal, Text, UrlScheme, View } from "nsh";
 import { Input } from "nsh/base";
 import { Action } from "./Action";
@@ -6,7 +7,7 @@ import { routeParams } from "./navigation";
 
 // The email grammar used by HTML email inputs, including single-label domains.
 const emailAddress = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
-const field = () => ({ height: 48, paddingHorizontal: 12, backgroundColor: colorScheme() === "dark" ? "#272d29" : "#ffffff", borderRadius: 8 });
+const field = () => ({ height: 48, paddingHorizontal: 12, ...inputColors(), borderRadius: 8 });
 
 export function AccountForm(props: { initialEmail: string; onSignedIn: (email: string) => void; clearSessionError: () => void }) {
   const registering = signal(routeParams().get("auth") === "register");
@@ -70,22 +71,22 @@ export function AccountForm(props: { initialEmail: string; onSignedIn: (email: s
 
   return <Scroll style={{ flex: 1 }}><View style={{ gap: 12 }}>
     <If when={registering()}>
-      <Text>用户名</Text>
+      <Text style={{color:foreground()}}>用户名</Text>
       <Input accessibilityLabel="用户名" value={name()} onChange={({ value }) => name.set(value)} autoComplete="name" style={field()} />
     </If>
-    <Text>邮箱</Text>
+    <Text style={{color:foreground()}}>邮箱</Text>
     <Input accessibilityLabel="邮箱" value={email()} onChange={({ value }) => email.set(value)}
       autoComplete="email" autoCapitalize="none" keyboardType="email-address" style={field()} />
-    <Text>密码</Text>
+    <Text style={{color:foreground()}}>密码</Text>
     <Input accessibilityLabel="密码" masked value={password()} onChange={({ value }) => password.set(value)}
       autoComplete={registering() ? "new-password" : "current-password"} onSubmit={() => { if (!registering()) void submit(); }} style={field()} />
     <If when={registering()}>
-      <Text>确认密码</Text>
+      <Text style={{color:foreground()}}>确认密码</Text>
       <Input accessibilityLabel="确认密码" masked value={confirmation()} onChange={({ value }) => confirmation.set(value)}
         autoComplete="new-password" onSubmit={submit} style={field()} />
     </If>
-    <If when={!!error()}><Text accessibilityLiveRegion="polite">{error()}</Text></If>
-    <If when={busy()}><Text accessibilityLiveRegion="polite">正在提交…</Text></If>
+    <If when={!!error()}><Text style={{color:foreground()}} accessibilityLiveRegion="polite">{error()}</Text></If>
+    <If when={busy()}><Text style={{color:foreground()}} accessibilityLiveRegion="polite">正在提交…</Text></If>
     <Action label={registering() ? "注册" : "登录"} onPress={submit} />
     <Action label={registering() ? "去登录" : "创建新账号"} onPress={switchMode} />
   </View></Scroll>;

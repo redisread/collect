@@ -1,3 +1,4 @@
+import { foreground } from "./appearance";
 import { cleanup, keymap, Scroll, signal, Storage, Text, UrlScheme, View, windowSize } from "nsh";
 import { api, type Article, type Feed, type Folder, type SmartGroup, RequestError } from "./api";
 import { ArticleRow } from "./ArticleRow";
@@ -286,34 +287,34 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
         <Action label="选择订阅" onPress={() => go({ ...route(), article: "", subscriptions: true })} />
       </If>
     </View>
-    <If when={help()}><Text>J / K 上下篇，^ / $ 第一篇或末篇，gg / G 正文顶部或底部，M 已读，S 收藏，L 稍后读，O 原文，E 提取，T 翻译，V 切换原文、译文和双语，R 刷新，/ 搜索，1 / 2 / 3 切换栏，Esc 返回，? 帮助。</Text></If>
+    <If when={help()}><Text style={{color:foreground()}}>J / K 上下篇，^ / $ 第一篇或末篇，gg / G 正文顶部或底部，M 已读，S 收藏，L 稍后读，O 原文，E 提取，T 翻译，V 切换原文、译文和双语，R 刷新，/ 搜索，1 / 2 / 3 切换栏，Esc 返回，? 帮助。</Text></If>
     <If when={searching()}><SearchForm route={route()} feeds={feeds()} folders={folders()} onSearch={next => {
       searching.set(false); go(next);
     }} onCancel={() => searching.set(false)} /></If>
-    <If when={!!error()}><Text accessibilityLiveRegion="polite">{error()}</Text></If>
+    <If when={!!error()}><Text style={{color:foreground()}} accessibilityLiveRegion="polite">{error()}</Text></If>
     <View style={{ flex: 1, flexDirection: "row", gap: 10 }}>
       <If when={wide() || route().subscriptions}>
         <View style={{ width: wide() ? 186 : "100%", gap: 8 }}>
-          <Text style={{ fontWeight: "bold" }}>订阅</Text>
+          <Text style={{ color: foreground(), fontWeight: "bold" }}>订阅</Text>
           <Scroll style={{ flex: 1 }}><View style={{ gap: 6 }}>
             <Action onRef={ref=>{sidebarFocus=ref;}} label="全部文章" onPress={() => list("", false)} />
             <Action label="稍后读" onPress={()=>go({feed:"",article:"",subscriptions:false,searchFilter:"read_later"})} />
             <Action label="我的收藏" onPress={() => list("", true)} />
             <Each of={groups()}>{group => <Action label={group().name} onPress={() => go({ group: group().id, feed: "", article: "", subscriptions: false })} />}</Each>
             <Each of={folders()}>{folder => <View style={{ gap: 4 }}>
-              <View ref={ref=>dropZones.set(folder().id,ref)} style={{padding:5}}><Text style={{ fontWeight: "bold" }}>{folder().name}</Text></View>
+              <View ref={ref=>dropZones.set(folder().id,ref)} style={{padding:5}}><Text style={{ color: foreground(), fontWeight: "bold" }}>{folder().name}</Text></View>
               <Each of={feeds().filter(feed => feed.folderId === folder().id)}>{feed => <View {...feedGesture(feed().id)}><Action label={feed().title} onPress={() => { if (!dragging()) list(feed().id, false); }} /></View>}</Each>
             </View>}</Each>
-            <View ref={ref=>dropZones.set("",ref)} style={{padding:5}}><Text>未分类</Text></View>
+            <View ref={ref=>dropZones.set("",ref)} style={{padding:5}}><Text style={{color:foreground()}}>未分类</Text></View>
             <Each of={feeds().filter(feed => !feed.folderId)}>{feed => <View {...feedGesture(feed().id)}><Action label={feed().title} onPress={() => { if (!dragging()) list(feed().id, false); }} /></View>}</Each>
           </View></Scroll>
         </View>
       </If>
       <If when={wide() || (!route().article && !route().subscriptions)}>
         <View style={{ width: wide() ? Math.min(330, windowSize().width * 0.27) : "100%", gap: 8 }}>
-          <Text style={{ fontWeight: "bold" }}>{route().query ? "搜索：" + route().query : route().group ? groups().find(g => g.id === route().group)?.name ?? "智能分组" : route().searchFilter === "read_later" ? "稍后读" : route().starred ? "我的收藏" : feeds().find(f => f.id === route().feed)?.title ?? "全部文章"}</Text>
+          <Text style={{ color: foreground(), fontWeight: "bold" }}>{route().query ? "搜索：" + route().query : route().group ? groups().find(g => g.id === route().group)?.name ?? "智能分组" : route().searchFilter === "read_later" ? "稍后读" : route().starred ? "我的收藏" : feeds().find(f => f.id === route().feed)?.title ?? "全部文章"}</Text>
           <Scroll style={{ flex: 1 }}><View style={{ gap: 6 }}>
-            <If when={!loading() && !error() && !articles().length}><Text>暂无文章</Text></If>
+            <If when={!loading() && !error() && !articles().length}><Text style={{color:foreground()}}>暂无文章</Text></If>
             <Each of={articles()}>{row => <ArticleRow onRef={ref=>rowFocus.set(row().id,ref)} article={row()} onFlag={field=>flag(field,row())} onOpen={() => open(row().id)} />}</Each>
             <If when={articles().length < total()}><Action label="加载更多" onPress={more} /></If>
           </View></Scroll>
@@ -325,7 +326,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
             <Reader onRef={ref=>{detailFocus=ref; if (pendingDetailFocus === item().id) { pendingDetailFocus=""; ref.focus(); }}} feed={feeds().find(f=>f.id===item().feedId)} onAutoExtract={autoExtract} article={item()} onStar={()=>flag("isStarred")} onRead={()=>flag("isRead")} onLater={()=>flag("isReadLater")} onOriginal={original} onExtract={extract} onBack={() => list()} onProgress={saveProgress} registerFlush={flush => { flushReader = flush; }} />
           }</Each>
           <If when={!active()}>
-            <Text>{loading() ? "正在加载…" : route().article ? "无法打开文章" : "选择文章开始阅读"}</Text>
+            <Text style={{color:foreground()}}>{loading() ? "正在加载…" : route().article ? "无法打开文章" : "选择文章开始阅读"}</Text>
             <If when={!!route().article}><Action label="返回列表" onPress={() => list()} /></If>
           </If>
         </View>

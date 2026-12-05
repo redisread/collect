@@ -1,3 +1,4 @@
+import { foreground, inputColors } from "./appearance";
 import { colorScheme } from "nsh";
 import { Choice } from "./Choice";
 import { Input } from "nsh/base";
@@ -18,7 +19,7 @@ export function SearchForm(props: { route: Route; feeds: Feed[]; folders: Folder
   }
   return <View style={{ gap: 5 }}>
     <Input autoFocus accessibilityLabel="搜索关键词" placeholder="搜索标题、正文或摘要" value={query()} onChange={({value}) => query.set(value)} onSubmit={submit}
-      style={{ height: 40, padding: 8, backgroundColor: colorScheme() === "dark" ? "#272d29" : "#ffffff" }} />
+      style={{ height: 40, padding: 8, ...inputColors() }} />
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       <Choice accessibilityLabel="搜索范围" value={scope()} items={[{value:"all",title:"所有订阅"},
         ...props.folders.map(f => ({value:"folder:" + f.id,title:f.name})), ...props.feeds.map(f => ({value:"feed:" + f.id,title:f.title}))]}
@@ -27,6 +28,6 @@ export function SearchForm(props: { route: Route; feeds: Feed[]; folders: Folder
         onChange={({value}) => status.set(value ?? "all")} />
       <Action label="查找" onPress={submit} /><Action label="关闭搜索" onPress={props.onCancel} />
     </View>
-    <If when={!!error()}><Text>{error()}</Text></If>
+    <If when={!!error()}><Text style={{color:foreground()}}>{error()}</Text></If>
   </View>;
 }

@@ -1,3 +1,4 @@
+import { foreground, inputColors } from "./appearance";
 import { colorScheme } from "nsh";
 import { keymap, cleanup, computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Input, TextView, type TextViewSelectionEvent } from "nsh/base";
@@ -138,27 +139,27 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
       <Action label={(panel() ? "收起标注" : "标注") + "（" + items().length + "）"} onPress={() => panel.set(!panel())} />
     </View>
     <If when={listError()}><Action label="重新加载标注" onPress={load} /></If>
-    <If when={!!message()}><Text accessibilityLiveRegion="polite">{message()}</Text></If>
+    <If when={!!message()}><Text style={{color:foreground()}} accessibilityLiveRegion="polite">{message()}</Text></If>
     <If when={panel()}>
       <Scroll style={{ maxHeight: 160 }}><View style={{ gap: 6 }}>
-      <If when={!items().length && !busy() && !listError()}><Text>暂无标注</Text></If>
+      <If when={!items().length && !busy() && !listError()}><Text style={{color:foreground()}}>暂无标注</Text></If>
       <Each of={items()} key={item => item.id}>{item => <View style={{ gap: 4 }}>
-        <Text>{anchorOf(item())?.text ?? item().content}</Text>
-        <If when={item().type === "note"}><Text>{item().content}</Text></If>
+        <Text style={{color:foreground()}}>{anchorOf(item())?.text ?? item().content}</Text>
+        <If when={item().type === "note"}><Text style={{color:foreground()}}>{item().content}</Text></If>
         <Action label="删除标注" onPress={() => remove(item().id)} />
       </View>}</Each>
       </View></Scroll>
     </If>
-    {props.renderBody(<TextView document={marked()} selectable onSelectionChange={selected} />)}
+    {props.renderBody(<TextView styles={{root:{color:foreground()}}} document={marked()} selectable onSelectionChange={selected} />)}
     <If when={!!selection()}>
       <View style={{ position: "absolute", bottom: 4, left: 4, right: 4, padding: 10, gap: 4, backgroundColor: colorScheme() === "dark" ? "#272d29" : "#ffffff", borderRadius: 8 }}>
-      <Text style={{ numberOfLines: 2 }}>选中：{selection()?.text}</Text>
+      <Text style={{ color: foreground(), numberOfLines: 2 }}>选中：{selection()?.text}</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
         <If when={!compose()}><Action label="划线" onPress={() => save("highlight")} /><Action label="写批注" onPress={() => compose.set(true)} /></If>
         <Action label="取消" onPress={resetSelection} />
       </View>
       <If when={compose()}>
-        <Input accessibilityLabel="批注内容" placeholder="批注内容" value={note()} onChange={({ value }) => note.set(value)} style={{ height: 44, backgroundColor: colorScheme() === "dark" ? "#272d29" : "#ffffff", padding: 8 }} />
+        <Input accessibilityLabel="批注内容" placeholder="批注内容" value={note()} onChange={({ value }) => note.set(value)} style={{ height: 44, ...inputColors(), padding: 8 }} />
         <Action label="保存批注" onPress={() => save("note")} />
       </If>
       </View>

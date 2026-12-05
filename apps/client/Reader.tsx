@@ -1,3 +1,4 @@
+import { foreground } from "./appearance";
 import { keymap, cleanup, Scroll, signal, Text, View, type ViewRef, type ScrollRef } from "nsh";
 import { Application } from "nsh/desktop";
 import { ArticleDocument } from "./ArticleDocument";
@@ -51,7 +52,7 @@ export function Reader(props: { article: Article; feed?: Feed; onAutoExtract:()=
       <Action label={props.article.isRead ? "标为未读" : "标为已读"} onPress={props.onRead} />
       <Action label="打开原文" onPress={props.onOriginal} /><Action label="提取正文" onPress={props.onExtract} />
       <If when={!!props.feed}><Action label={props.feed?.autoExtract ? "已启用自动抓取原文" : "为此订阅源自动抓取原文"} onPress={props.onAutoExtract}/></If>
-      <Text>{percent()}%</Text>
+      <Text style={{color:foreground()}}>{percent()}%</Text>
     </View>
     <ArticleDocument article={props.article} renderBody={body => (
     <Scroll style={{ flex: 1 }} ref={ref => { scroller = ref; restorePosition(); }}
@@ -74,7 +75,7 @@ export function Reader(props: { article: Article; feed?: Feed; onAutoExtract:()=
         timer = setTimeout(flush, 200);
       }}>
       <View style={{ gap: 16 }} onLayout={({ bounds }) => { content = bounds.size.height; restorePosition(); }}>
-        <Text style={{ fontSize: 24, fontWeight: "bold" }}>{props.article.title}</Text>
+        <Text style={{ color: foreground(), fontSize: 24, fontWeight: "bold" }}>{props.article.title}</Text>
         {body}
       </View>
     </Scroll>

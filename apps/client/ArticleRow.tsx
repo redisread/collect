@@ -1,3 +1,4 @@
+import { foreground } from "./appearance";
 import { PanResponder, Text, View, colorScheme, type ViewRef } from "nsh";
 import type { Article } from "./api";
 
@@ -39,7 +40,7 @@ export function ArticleRow(props: {
         backgroundColor: colorScheme() === "dark" ? "#304136" : "#e7ede6",
       }}
     >
-      <Text style={{ fontWeight: props.article.isRead ? "normal" : "bold" }}>{title()}</Text>
+      <Text style={{ color: foreground(), fontWeight: props.article.isRead ? "normal" : "bold" }}>{title()}</Text>
     </View>
   );
 }

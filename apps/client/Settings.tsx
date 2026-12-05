@@ -1,3 +1,4 @@
+import { foreground, inputColors } from "./appearance";
 import { cleanup, Image, Scroll, signal, Text, UrlScheme, View } from "nsh";
 import { Input } from "nsh/base";
 import { Action } from "./Action";
@@ -7,7 +8,7 @@ import { Choice } from "./Choice";
 import { api, RequestError, type Preferences, type Profile, type RetentionPreview } from "./api";
 import { appearance, saveAppearance } from "./appearance";
 
-export function Settings(props: { onBack: () => void; onExpired: () => void }) {
+export function Settings(props: { historyOnly?: boolean; onBack: () => void; onExpired: () => void }) {
   const section = signal<"reading" | "profile" | "translation">("reading");
   const preferences = signal<Preferences | null>(null);
   const profile = signal<Profile | null>(null);
@@ -36,6 +37,8 @@ export function Settings(props: { onBack: () => void; onExpired: () => void }) {
     void run(async () => {
       profile.set(null); preferences.set(null); png.set(""); crop.set(false);
       const info = await api.profile();
+      if (!alive) return;
+      if (props.historyOnly) { profile.set(info); return; }
       const settings = await api.preferences(info.id);
       if (!alive) return;
       preferences.set(settings); days.set(settings.articleRetentionDays);
@@ -68,12 +71,13 @@ export function Settings(props: { onBack: () => void; onExpired: () => void }) {
   load();
   return <View style={{ flex: 1, gap: 8 }}>
     <Action label="返回阅读器" onPress={() => { if (!busy()) props.onBack(); }} />
-    <Text style={{ fontWeight: "bold", fontSize: 22 }}>个人设置</Text>
-    <If when={busy()}><Text accessibilityLiveRegion="polite">正在处理…</Text></If>
-    <If when={!!message()}><Text accessibilityLiveRegion="polite">{message()}</Text></If>
+    <Text style={{ color: foreground(), fontWeight: "bold", fontSize: 22 }}>{props.historyOnly ? "翻译历史" : "个人设置"}</Text>
+    <If when={busy()}><Text style={{color:foreground()}} accessibilityLiveRegion="polite">正在处理…</Text></If>
+    <If when={!!message()}><Text style={{color:foreground()}} accessibilityLiveRegion="polite">{message()}</Text></If>
     <Scroll style={{ flex: 1 }}><View style={{ gap: 10 }}>
-      <Action label="重新加载设置" onPress={load} />
-      <If when={!!preferences() && !!profile()}>
+      <If when={!props.historyOnly || !profile()}><Action label="重新加载设置" onPress={load} /></If>
+      <If when={props.historyOnly && !!profile()}><TranslationSettings account={profile()!.id} historyOnly onExpired={props.onExpired} /></If>
+      <If when={!props.historyOnly && !!preferences() && !!profile()}>
         <View style={{ flexDirection: "row", gap: 6 }}>
           <Action label="阅读设置" onPress={() => { if (!busy()) { crop.set(false); png.set(""); section.set("reading"); } }} />
           <Action label="翻译设置与历史" onPress={() => { if (!busy()) { crop.set(false); png.set(""); section.set("translation"); } }} />
@@ -86,16 +90,16 @@ export function Settings(props: { onBack: () => void; onExpired: () => void }) {
             const result = await api.saveSort(profile()!.id, value);
             if (alive) preferences.set({ ...preferences()!, ...result });
           }, "排序已保存"); }} />
-        <Text>到期文章会从账号和各设备清理，包括未读文章。收藏和稍后阅读持续保留，取消保护后至少保留 7 天。</Text>
+        <Text style={{color:foreground()}}>到期文章会从账号和各设备清理，包括未读文章。收藏和稍后阅读持续保留，取消保护后至少保留 7 天。</Text>
         <Choice accessibilityLabel="文章保存期限" value={String(days())} items={[7,30,60,90].map(value => ({value:String(value),title:value+" 天"}))}
           onChange={({value}) => { if (!busy()) { days.set(Number(value)); preview.set(null); } }} />
         <If when={days() !== preferences()!.articleRetentionDays && !preview()}><Action label="保存期限" onPress={() => retain(false)} /></If>
-        <If when={!!preview()}><Text>预计立即清理 {preview()?.count} 篇文章。确认缩短为 {preview()?.days} 天？</Text>
+        <If when={!!preview()}><Text style={{color:foreground()}}>预计立即清理 {preview()?.count} 篇文章。确认缩短为 {preview()?.days} 天？</Text>
           <Action label="确认并保存" onPress={() => retain(true)} /><Action label="取消缩短" onPress={() => { if (!busy()) { preview.set(null); days.set(preferences()!.articleRetentionDays); } }} /></If>
         </If>
         <If when={section() === "translation"}><TranslationSettings account={profile()!.id} onExpired={props.onExpired} /></If>
-        <If when={section() === "profile"}><Text>{profile()?.email}</Text>
-        <Input accessibilityLabel="显示名称" value={name()} maxLength={40} readonly={busy()} onChange={({value}) => name.set(value)} style={{ height:44, padding:8 }} />
+        <If when={section() === "profile"}><Text style={{color:foreground()}}>{profile()?.email}</Text>
+        <Input accessibilityLabel="显示名称" value={name()} maxLength={40} readonly={busy()} onChange={({value}) => name.set(value)} style={{ height:44, padding:8, ...inputColors() }} />
         <If when={!!name().trim() && name().trim() !== profile()?.name}><Action label="保存名称" onPress={() => run(async () => {
           const saved = await api.rename(profile()!.id, name().trim()); if (alive) { profile.set(saved); name.set(saved.name); }
         }, "名称已保存")} /></If>
