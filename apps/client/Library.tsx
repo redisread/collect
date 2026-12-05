@@ -319,6 +319,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   ] as const) cleanup(keymap.bind(key, () => { if (!searching()) void action(); }));
   function openSearch() {
     menu.set(false);
+    readerTools.set(false);
     searching.set(true);
   }
   function closeSearch() {
@@ -353,7 +354,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       </If>
       <If when={wide() || !route().article || menu()}>
       <Action label="更多选项" expanded={menu()} onRef={ref => { menuTrigger = ref; }}
-        onPress={() => { readerTools.set(false); menu.set(!menu()); }} />
+        onPress={() => { searching.set(false); readerTools.set(false); menu.set(!menu()); }} />
       </If>
     </View>
     <If when={menu()}><View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
@@ -403,7 +404,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
               next: (removedIndex() ?? (articles().findIndex(a => a.id === item().id) + 1)) < total() ? () => { void step(1); } : undefined,
               toolsVisible: readerTools(),
               onToolsRef: ref => { toolsTrigger = ref; },
-              toggleTools: () => { menu.set(false); readerTools.set(!readerTools()); },
+              toggleTools: () => { searching.set(false); menu.set(false); readerTools.set(!readerTools()); },
             }} onRef={ref=>{detailFocus=ref; if (pendingDetailFocus === item().id) { pendingDetailFocus=""; ref.focus(); }}} feed={feeds().find(f=>f.id===item().feedId)} onAutoExtract={autoExtract} article={item()} onStar={()=>flag("isStarred")} onRead={()=>flag("isRead")} onLater={()=>flag("isReadLater")} onOriginal={original} onExtract={extract} onBack={() => list()} onProgress={saveProgress} registerFlush={flush => { flushReader = flush; }} />
           }</Each>
           <If when={!active()}>
