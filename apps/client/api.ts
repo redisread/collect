@@ -6,6 +6,7 @@ export interface Article {
   title: string;
   readingProgress?: number | null;
   isStarred: boolean;
+  feedId: string;
   isRead: boolean;
   isReadLater: boolean;
   url: string;
@@ -113,12 +114,6 @@ export const api = {
   createAnnotation: (articleId: string, type: Annotation["type"], content: string, textRange: TextAnchor) =>
     data<Annotation>("annotations", "POST", { articleId, type, content, textRange }),
   deleteAnnotation: (id: string) => data<{ id: string }>("annotations/" + encodeURIComponent(id), "DELETE"),
-  translate: async (articleId: string, content: string) => {
-    const settings = await data<{ translationTargetLanguage: string }>("settings");
-    return data<{ bilingualHtml: string; targetLang: string }>("translate", "POST", {
-      articleId, content, targetLang: settings.translationTargetLanguage,
-    });
-  },
   detail: (id: string) => data<Article>("articles/" + encodeURIComponent(id)),
   progress: (id: string, progress: number) => data<Article>("articles/" + encodeURIComponent(id) + "/progress", "PUT", { progress }, true),
   flag: (article: Article, field: "isRead" | "isStarred" | "isReadLater") => data<Article>("articles/" + encodeURIComponent(article.id), "PUT", { [field]: !article[field] }),

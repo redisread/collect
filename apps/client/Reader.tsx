@@ -1,10 +1,10 @@
 import { keymap, cleanup, Scroll, signal, Text, View, type ScrollRef } from "nsh";
 import { Application } from "nsh/desktop";
 import { ArticleDocument } from "./ArticleDocument";
-import type { Article } from "./api";
+import type { Article, Feed } from "./api";
 import { Action } from "./Action";
 
-export function Reader(props: { article: Article; onBack: () => void; onStar: () => void; onLater: () => void; onRead: () => void; onOriginal: () => void; onExtract: () => void; registerFlush: (flush: (() => void) | undefined) => void; onProgress: (id: string, value: number) => Promise<void> }) {
+export function Reader(props: { article: Article; feed?: Feed; onAutoExtract:()=>void; onBack: () => void; onStar: () => void; onLater: () => void; onRead: () => void; onOriginal: () => void; onExtract: () => void; registerFlush: (flush: (() => void) | undefined) => void; onProgress: (id: string, value: number) => Promise<void> }) {
   const id = props.article.id;
   const percent = signal(props.article.readingProgress ?? 0);
   let scroller: ScrollRef | undefined;
@@ -50,6 +50,7 @@ export function Reader(props: { article: Article; onBack: () => void; onStar: ()
       <Action label={props.article.isReadLater ? "移出稍后读" : "加入稍后读"} onPress={props.onLater} />
       <Action label={props.article.isRead ? "标为未读" : "标为已读"} onPress={props.onRead} />
       <Action label="打开原文" onPress={props.onOriginal} /><Action label="提取正文" onPress={props.onExtract} />
+      <If when={!!props.feed}><Action label={props.feed?.autoExtract ? "已启用自动抓取原文" : "为此订阅源自动抓取原文"} onPress={props.onAutoExtract}/></If>
       <Text>{percent()}%</Text>
     </View>
     <ArticleDocument article={props.article} renderBody={body => (

@@ -186,6 +186,14 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     } catch (cause) { if (ticket === generation) failed(cause, "正文提取失败"); }
     finally { if (ticket === generation) loading.set(false); }
   }
+  async function autoExtract() {
+    const feed = feeds().find(f => f.id === active()?.feedId);
+    if (!feed || feed.autoExtract) return;
+    try {
+      const saved = await api.updateFeed(feed.id, {autoExtract:true});
+      if (alive) feeds.update(items=>items.map(item=>item.id===saved.id ? saved : item));
+    } catch (cause) { failed(cause,"自动提取设置保存失败"); }
+  }
   function original() {
     const url = active()?.url;
     if (url && /^https?:\/\//i.test(url)) void openUrl(url);
@@ -299,7 +307,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       <If when={wide() || !!route().article}>
         <View style={{ flex: 1, gap: 8 }}>
           <Each of={active() ? [active()!] : []} key={item => item.id + ":" + (item.content ?? "")}>{item =>
-            <Reader article={item()} onStar={()=>flag("isStarred")} onRead={()=>flag("isRead")} onLater={()=>flag("isReadLater")} onOriginal={original} onExtract={extract} onBack={() => list()} onProgress={saveProgress} registerFlush={flush => { flushReader = flush; }} />
+            <Reader feed={feeds().find(f=>f.id===item().feedId)} onAutoExtract={autoExtract} article={item()} onStar={()=>flag("isStarred")} onRead={()=>flag("isRead")} onLater={()=>flag("isReadLater")} onOriginal={original} onExtract={extract} onBack={() => list()} onProgress={saveProgress} registerFlush={flush => { flushReader = flush; }} />
           }</Each>
           <If when={!active()}>
             <Text>{loading() ? "正在加载…" : route().article ? "无法打开文章" : "选择文章开始阅读"}</Text>

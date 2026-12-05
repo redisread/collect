@@ -15,6 +15,7 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
   const compose = signal(false);
   const busy = signal(false);
   const progress = signal("");
+  const pausing = signal(false);
   const translating = signal(false);
   const view = signal<"original" | "both" | "translated">("original");
   const translation = signal<Output | null>(null);
@@ -122,7 +123,7 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
       fallback.set(null); summaryAllowed.set(false);
       if (!selection() && !compose()) view.set("both");
     } catch (error) { if (current()) message.set(error instanceof Error ? error.message : "翻译失败，请重试"); }
-    finally { if (alive && controller === request) translating.set(false); }
+    finally { if (alive && controller === request) { translating.set(false); pausing.set(false); if (request.signal.aborted) message.set("已暂停，可继续翻译"); } }
   }
 
   cleanup(keymap.bind("t", () => toggleTranslation()));
@@ -130,7 +131,7 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
   return <View style={{ gap: 6, flex: 1 }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       <Action label={translating() ? "正在翻译 " + progress() : view() !== "original" ? "查看原文" : progress() && !translation() ? "继续翻译" : "双语阅读"} onPress={()=>toggleTranslation()} />
-      <If when={translating() && !!progress()}><Action label="暂停翻译" onPress={() => { controller?.abort(); translating.set(false); message.set("已暂停，完成段落保存在服务端"); }} /></If>
+      <If when={translating() && !!progress()}><Action label={pausing() ? "正在保存已开始的段落…" : "暂停翻译"} onPress={() => { pausing.set(true); controller?.abort(); }} /></If>
       <If when={!!fallback() && !translating()}><Action label="通过浏览器重试" onPress={()=>toggleTranslation(true)} /></If>
       <If when={summaryAllowed() && !translating()}><Action label="仅翻译摘要" onPress={()=>toggleTranslation(false,true)} /></If>
       <If when={!!translation()}><Action label="只看译文" onPress={()=>switchView("translated")} /><Action label="双语对照" onPress={()=>switchView("both")} /></If>
