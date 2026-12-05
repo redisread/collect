@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "astro dev --port 4321",
     "build": "astro build && node scripts/build-pwa.mjs",
+    "build:nsh": "astro build && bash ../scripts/build-nsh-worker-assets.sh",
     "preview": "astro preview",
     "deploy": "pnpm build && wrangler deploy",
     "deploy:dry-run": "pnpm build && wrangler deploy --dry-run",

@@ -45,3 +45,7 @@ jobs:
         run: pnpm --filter frontend build
       - name: Validate Wrangler deployment bundle
         run: pnpm --filter frontend exec wrangler deploy --dry-run
+      - name: Validate NSH Web assets with the unified Worker
+        run: |
+          bash scripts/build-nsh-worker-assets.sh
+          pnpm --filter frontend exec wrangler deploy --dry-run
