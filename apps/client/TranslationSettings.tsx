@@ -102,10 +102,10 @@ export function TranslationSettings(props: { historyOnly?: boolean; account: str
   return (
     <View style={{ gap: 8 }}>
       <If when={busy()}>
-        <Text style={{color:foreground()}}>正在处理…</Text>
+        <Text style={{ color: foreground() }}>正在处理…</Text>
       </If>
       <If when={!!message()}>
-        <Text style={{color:foreground()}} accessibilityLiveRegion="polite">{message()}</Text>
+        <Text style={{ color: foreground() }} accessibilityLiveRegion="polite">{message()}</Text>
       </If>
       <Action label={props.historyOnly ? "刷新翻译历史" : "刷新翻译设置"} onPress={load} />
       <If when={!busy()}>
@@ -139,7 +139,7 @@ export function TranslationSettings(props: { historyOnly?: boolean; account: str
           <Each of={profiles()} key={(p) => p.id}>
             {(p) => (
               <View style={{ gap: 4 }}>
-                <Text style={{color:foreground()}}>
+                <Text style={{ color: foreground() }}>
                   {p().name} · {p().model}
                 </Text>
                 <Action label={"编辑 " + p().name} onPress={() => edit(p())} />
@@ -222,11 +222,11 @@ export function TranslationSettings(props: { historyOnly?: boolean; account: str
           />
         </If>
         </If><If when={!!history()}>
-          <Text style={{color:foreground()}}>翻译历史 · 共 {history()?.total} 条</Text>
+          <Text style={{ color: foreground() }}>翻译历史 · 共 {history()?.total} 条</Text>
           <Each of={history()?.items ?? []} key={(r) => r.id}>
             {(r) => (
               <View>
-                <Text style={{color:foreground()}}>
+                <Text style={{ color: foreground() }}>
                   {r().articleTitle || "未命名文章"} · {r().targetLang} · {r().translatedAt}
                 </Text>
                 <Action label="删除记录" onPress={() => confirm.set(r().id)} />

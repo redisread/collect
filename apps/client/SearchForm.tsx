@@ -1,5 +1,4 @@
 import { foreground, inputColors } from "./appearance";
-import { colorScheme } from "nsh";
 import { Choice } from "./Choice";
 import { Input } from "nsh/base";
 import { signal, Text, View } from "nsh";
@@ -28,6 +27,6 @@ export function SearchForm(props: { route: Route; feeds: Feed[]; folders: Folder
         onChange={({value}) => status.set(value ?? "all")} />
       <Action label="查找" onPress={submit} /><Action label="关闭搜索" onPress={props.onCancel} />
     </View>
-    <If when={!!error()}><Text style={{color:foreground()}}>{error()}</Text></If>
+    <If when={!!error()}><Text style={{ color: foreground() }}>{error()}</Text></If>
   </View>;
 }

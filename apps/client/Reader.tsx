@@ -52,7 +52,7 @@ export function Reader(props: { article: Article; feed?: Feed; onAutoExtract:()=
       <Action label={props.article.isRead ? "标为未读" : "标为已读"} onPress={props.onRead} />
       <Action label="打开原文" onPress={props.onOriginal} /><Action label="提取正文" onPress={props.onExtract} />
       <If when={!!props.feed}><Action label={props.feed?.autoExtract ? "已启用自动抓取原文" : "为此订阅源自动抓取原文"} onPress={props.onAutoExtract}/></If>
-      <Text style={{color:foreground()}}>{percent()}%</Text>
+      <Text style={{ color: foreground() }}>{percent()}%</Text>
     </View>
     <ArticleDocument article={props.article} renderBody={body => (
     <Scroll style={{ flex: 1 }} ref={ref => { scroller = ref; restorePosition(); }}

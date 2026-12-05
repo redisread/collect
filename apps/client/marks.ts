@@ -115,7 +115,12 @@ export function markedDocument(doc: TextViewDocument, plain: string, annotations
         const text = value.slice(start, cuts[index+1]);
         const part: TextViewInline = node.type === "code" ? { type: "code", code: text } : { ...node, text };
         const mark = spans.find(r => r.start <= at + start && r.end > at + start);
-        return mark ? { type: "highlight", color: mark.color, content: [part] } : part;
+        if (!mark) return part;
+        const channels = [1, 3, 5].map(i => parseInt(mark.color.slice(i, i + 2), 16) / 255)
+          .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+        const luminance = channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+        const color = luminance > 0.179 ? "#000000" : "#ffffff";
+        return { type: "highlight", color: mark.color, content: [{ type: "textStyle", color, content: [part] }] };
       });
     });
   }

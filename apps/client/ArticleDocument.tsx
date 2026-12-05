@@ -119,7 +119,7 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
       if (!current() || !result) return;
       if (!result.bilingualHtml) throw new Error("没有可显示的译文");
       translation.set({ ...result, bilingualHtml: result.bilingualHtml.replaceAll(
-        '<span class="translation-text"', '<br><span style="color:#52675b" class="translation-text"',
+        '<span class="translation-text"', '<br><span class="translation-text"',
       ) });
       fallback.set(null); summaryAllowed.set(false);
       if (!selection() && !compose()) view.set("both");
@@ -139,13 +139,13 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
       <Action label={(panel() ? "收起标注" : "标注") + "（" + items().length + "）"} onPress={() => panel.set(!panel())} />
     </View>
     <If when={listError()}><Action label="重新加载标注" onPress={load} /></If>
-    <If when={!!message()}><Text style={{color:foreground()}} accessibilityLiveRegion="polite">{message()}</Text></If>
+    <If when={!!message()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">{message()}</Text></If>
     <If when={panel()}>
       <Scroll style={{ maxHeight: 160 }}><View style={{ gap: 6 }}>
-      <If when={!items().length && !busy() && !listError()}><Text style={{color:foreground()}}>暂无标注</Text></If>
+      <If when={!items().length && !busy() && !listError()}><Text style={{ color: foreground() }}>暂无标注</Text></If>
       <Each of={items()} key={item => item.id}>{item => <View style={{ gap: 4 }}>
-        <Text style={{color:foreground()}}>{anchorOf(item())?.text ?? item().content}</Text>
-        <If when={item().type === "note"}><Text style={{color:foreground()}}>{item().content}</Text></If>
+        <Text style={{ color: foreground() }}>{anchorOf(item())?.text ?? item().content}</Text>
+        <If when={item().type === "note"}><Text style={{ color: foreground() }}>{item().content}</Text></If>
         <Action label="删除标注" onPress={() => remove(item().id)} />
       </View>}</Each>
       </View></Scroll>

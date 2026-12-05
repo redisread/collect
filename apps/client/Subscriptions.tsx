@@ -1,5 +1,4 @@
 import { foreground, inputColors } from "./appearance";
-import { colorScheme } from "nsh";
 import { Input } from "nsh/base";
 import { Scroll, signal, Text, View } from "nsh";
 import { Action } from "./Action";
@@ -74,12 +73,12 @@ export function Subscriptions(props: { tab: ManageTab; onTab: (tab: ManageTab) =
       <Action label="智能分组" onPress={() => chooseTab("smart")} />
       <Action label="OPML" onPress={() => chooseTab("opml")} />
     </View>
-    <If when={busy()}><Text style={{color:foreground()}}>正在处理…</Text></If>
-    <If when={!!error()}><Text style={{color:foreground()}}>{error()}</Text><Action label="刷新管理列表" onPress={() => run(reload, false)} /></If>
+    <If when={busy()}><Text style={{ color: foreground() }}>正在处理…</Text></If>
+    <If when={!!error()}><Text style={{ color: foreground() }}>{error()}</Text><Action label="刷新管理列表" onPress={() => run(reload, false)} /></If>
     <Scroll style={{ flex: 1 }}><View style={{ gap: 10 }}>
       <If when={props.tab === "feeds"}>
         <Field label="订阅地址" value={url()} onChange={v => url.set(v)} />
-        <Text style={{color:foreground()}}>目标文件夹：{folders().find(f => f.id === target())?.name ?? "未分类"}</Text>
+        <Text style={{ color: foreground() }}>目标文件夹：{folders().find(f => f.id === target())?.name ?? "未分类"}</Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
           <Action label="未分类" onPress={() => target.set(null)} />
           <Each of={folders()}>{folder => <Action label={folder().name} onPress={() => target.set(folder().id)} />}</Each>
@@ -90,11 +89,11 @@ export function Subscriptions(props: { tab: ManageTab; onTab: (tab: ManageTab) =
           void run(async () => { await api.addFeed(address, target()); url.set(""); });
         }} />
         <If when={selected().length > 0}>
-          <Text style={{color:foreground()}}>已选 {selected().length} 个订阅</Text>
+          <Text style={{ color: foreground() }}>已选 {selected().length} 个订阅</Text>
           <Action label="移入目标文件夹" onPress={() => run(() => api.moveFeeds(selected(), target()))} />
           <Action label="退订所选" onPress={() => confirm.set("unsubscribe")} />
           <If when={confirm() === "unsubscribe"}>
-            <Text style={{color:foreground()}}>退订后保留收藏和稍后读，其他文章会移除。</Text>
+            <Text style={{ color: foreground() }}>退订后保留收藏和稍后读，其他文章会移除。</Text>
             <Action label="确认退订" onPress={() => run(() => api.unsubscribe(selected()))} />
             <Action label="取消退订" onPress={() => confirm.set("")} />
           </If>
@@ -106,7 +105,7 @@ export function Subscriptions(props: { tab: ManageTab; onTab: (tab: ManageTab) =
             confirm.set("");
             selected.update(ids => ids.includes(feed().id) ? ids.filter(id => id !== feed().id) : [...ids, feed().id]);
           }} />
-          <Text style={{color:foreground()}}>{folders().find(f => f.id === feed().folderId)?.name ?? "未分类"} · {feed().feedUrl}</Text>
+          <Text style={{ color: foreground() }}>{folders().find(f => f.id === feed().folderId)?.name ?? "未分类"} · {feed().feedUrl}</Text>
           <Action label={"重命名 " + feed().title} onPress={() => edit(feed().id, feed().title)} />
           <Action label={(feed().autoExtract ? "关闭" : "开启") + "全文提取 " + feed().title} onPress={() => run(() => api.updateFeed(feed().id, { autoExtract: !feed().autoExtract }))} />
           <If when={editing() === feed().id}>
@@ -121,7 +120,7 @@ export function Subscriptions(props: { tab: ManageTab; onTab: (tab: ManageTab) =
           <Action label="创建文件夹" onPress={() => run(() => api.addFolder(name().trim()))} />
         </If>
         <Each of={folders()} key={folder => folder.id}>{folder => <View style={{ gap: 5 }}>
-          <Text style={{color:foreground()}}>{folder().name}</Text>
+          <Text style={{ color: foreground() }}>{folder().name}</Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
             <Action label={"重命名 " + folder().name} onPress={() => edit(folder().id, folder().name)} />
             <Action label={"上移 " + folder().name} onPress={() => reorder(folder().id, -1)} />
@@ -134,7 +133,7 @@ export function Subscriptions(props: { tab: ManageTab; onTab: (tab: ManageTab) =
             <Action label="取消重命名" onPress={() => edit("", "")} />
           </If>
           <If when={confirm() === folder().id}>
-            <Text style={{color:foreground()}}>删除文件夹后，订阅归入未分类。</Text>
+            <Text style={{ color: foreground() }}>删除文件夹后，订阅归入未分类。</Text>
             <Action label="确认删除文件夹" onPress={() => run(() => api.removeFolder(folder().id))} />
             <Action label="保留文件夹" onPress={() => confirm.set("")} />
           </If>
