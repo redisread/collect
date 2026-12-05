@@ -5,7 +5,7 @@ export type RenderBody = (body: JSX.Element) => JSX.Element;
 import type { Article, Feed } from "./api";
 import { Action } from "./Action";
 
-export function Reader(props: { renderDocument: (renderBody: RenderBody) => JSX.Element; immediateProgress?: boolean; compactToolbar?: boolean; article: Article; feed?: Feed; onAutoExtract:()=>void; onRef:(ref:ViewRef)=>void; onBack: () => void; onStar: () => void; onLater: () => void; onRead: () => void; onOriginal: () => void; onExtract: () => void; registerFlush: (flush: (() => void) | undefined) => void; onProgress: (id: string, value: number) => Promise<void> }) {
+export function Reader(props: { renderDocument: (renderBody: RenderBody) => JSX.Element; navigation?: { next?: () => void; toolsVisible: boolean; toggleTools: () => void }; immediateProgress?: boolean; compactToolbar?: boolean; article: Article; feed?: Feed; onAutoExtract:()=>void; onRef:(ref:ViewRef)=>void; onBack: () => void; onStar: () => void; onLater: () => void; onRead: () => void; onOriginal: () => void; onExtract: () => void; registerFlush: (flush: (() => void) | undefined) => void; onProgress: (id: string, value: number) => Promise<void> }) {
   const id = props.article.id;
   const percent = signal(props.article.readingProgress ?? 0);
   let scroller: ScrollRef | undefined;
@@ -47,10 +47,14 @@ export function Reader(props: { renderDocument: (renderBody: RenderBody) => JSX.
   function toolbar() { return <View style={{ flexDirection: "row", flexWrap:"wrap", gap: 8, alignItems: "center" }}>
       <Action onRef={props.onRef} label="返回列表" onPress={props.onBack} />
       <Action label={props.article.isStarred ? "取消收藏" : "收藏"} onPress={props.onStar} />
+      <If when={!!props.navigation?.next}><Action label="下一篇" onPress={() => props.navigation?.next?.()} /></If>
+      <If when={!!props.navigation}><Action label={props.navigation?.toolsVisible ? "收起工具" : "工具"} onPress={() => props.navigation?.toggleTools()} /></If>
+      <If when={!props.navigation || props.navigation.toolsVisible}>
       <Action label={props.article.isReadLater ? "移出稍后读" : "加入稍后读"} onPress={props.onLater} />
       <Action label={props.article.isRead ? "标为未读" : "标为已读"} onPress={props.onRead} />
       <Action label="打开原文" onPress={props.onOriginal} /><Action label="提取正文" onPress={props.onExtract} />
       <If when={!!props.feed}><Action label={props.feed?.autoExtract ? "已启用自动抓取原文" : "为此订阅源自动抓取原文"} onPress={props.onAutoExtract}/></If>
+      </If>
       <Text style={{ color: foreground() }}>{percent()}%</Text>
     </View>; }
   return <View style={{ flex: 1, gap: 8 }}>
@@ -80,7 +84,7 @@ export function Reader(props: { renderDocument: (renderBody: RenderBody) => JSX.
         else timer = setTimeout(flush, 200);
       }}>
       <View style={{ gap: 16 }} onLayout={({ bounds }) => { content = bounds.size.height; restorePosition(); }}>
-        <Text style={{ color: foreground(), fontSize: 24, fontWeight: "bold" }}>{props.article.title}</Text>
+        <Text style={{ color: foreground(), fontSize: props.navigation ? 28 : 24, fontWeight: "bold" }}>{props.article.title}</Text>
         {body}
       </View>
     </Scroll>

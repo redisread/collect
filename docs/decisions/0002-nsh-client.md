@@ -20,7 +20,7 @@ bash scripts/preview-nsh-web.sh "$output/Collect"
 
 ## 统一 Worker Web 发布
 
-运行 `pnpm --filter frontend build`，再从 `frontend` 运行 `pnpm exec wrangler deploy --dry-run`。Workers Builds 使用相同的默认构建命令。生成的 Worker 配置指向 `dist/client` 中的完整 NSH Web 包，保留同源 API、队列、Cron 与公共资源响应头。构建使用 NSH 0.8.1，默认按平台下载并校验官方 CLI 和 Web 运行时，本地可用 `NSH_BIN` 显式选择同版本工具链。`build:astro` 保留旧站构建。需要恢复线上旧站时，按单 Worker 决策回退到上一稳定版本。
+运行 `pnpm --filter frontend build`，再从 `frontend` 运行 `pnpm exec wrangler deploy --dry-run`。Workers Builds 使用相同的默认构建命令。`frontend/wrangler.jsonc` 指向 `dist/client` 中的完整 NSH Web 包，保留同源 API、队列、Cron 与公共资源响应头。构建使用 NSH 0.8.1，默认按平台下载并校验官方 CLI 和 Web 运行时，本地可用 `NSH_BIN` 显式选择同版本工具链。需要回滚时，按单 Worker 决策选择已发布的稳定 Worker 版本，同时恢复对应静态资源。
 
 ## 移动端
 

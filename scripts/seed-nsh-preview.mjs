@@ -26,5 +26,5 @@ VALUES ('${id}',${readerIdSql},'验收订阅','https://example.test','https://ex
 INSERT INTO articles(id,user_id,feed_id,title,url,summary,content,content_text,is_extracted,published_at)
 VALUES ('article-${id}',${readerIdSql},'${id}','验收文章','https://example.test/article','摘要示例','<p>这是提取后的全文。</p>','这是提取后的全文。',1,datetime('now')),
        ('other-article-${id}',${readerIdSql},'other-${id}','对照文章','https://example.test/other','对照摘要','<p>对照正文</p>','对照正文',1,datetime('now'));`;
-execFileSync('corepack', ['pnpm', 'exec', 'wrangler', 'd1', 'execute', 'DB', '--local', '--config', 'dist/server/wrangler.json', '--persist-to', state, '--command', sql], { cwd: frontend, stdio: 'inherit' });
+execFileSync('corepack', ['pnpm', 'exec', 'wrangler', 'd1', 'execute', 'DB', '--local', '--config', 'wrangler.jsonc', '--persist-to', state, '--command', sql], { cwd: frontend, stdio: 'inherit' });
 console.log(`Open ${origin.origin} and sign in with ${email} using the password in the preview guide.`);

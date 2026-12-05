@@ -7,7 +7,8 @@
 ```
 collect/
 ├── api/                    # Hono API、Auth、Drizzle schema 与业务服务
-├── frontend/               # Astro 7、React Islands 与唯一 Worker 入口
+├── apps/client/            # NSH 共享阅读器
+├── frontend/               # 统一 Worker 入口、NSH 打包与 PWA 资源
 ├── mobile/                 # 原生 iPhone 应用（SwiftUI + SwiftData）
 ├── packages/
 │   ├── types/              # 共享 TypeScript 类型
@@ -66,9 +67,9 @@ Workers Builds 使用根目录 `frontend`、构建命令 `pnpm build`、部署�
 ```text
 Cloudflare Worker: collect
 ├── /api/*  → Hono + Better Auth + middleware
-├── /*      → Astro SSR/SSG + React Islands + Static Assets
+├── /*      → NSH Web 包与 PWA 静态资源
 ├── D1      → Drizzle 关系数据
-├── KV      → 应用缓存与 Astro session
+├── KV      → 应用缓存与保留的 SESSION 绑定
 ├── R2      → 未来附件、图片与媒体对象
 └── Queues  → Feed 抓取、重试与 DLQ
 ```
@@ -91,8 +92,8 @@ Cloudflare Worker: collect
 
 | 层 | 技术 |
 |---|---|
-| Worker 入口 | Hono + Astro Cloudflare adapter + Static Assets |
-| Web 前端 | Astro 7 + React Islands + Tailwind CSS v4 |
+| Worker 入口 | Hono + Workers Static Assets |
+| Web 前端 | NSH 0.8.1 |
 | 移动端 | SwiftUI + SwiftData + WidgetKit |
 | 数据库 | Cloudflare D1 (SQLite) + Drizzle ORM |
 | 存储与异步 | Cloudflare KV + R2 + Queues |

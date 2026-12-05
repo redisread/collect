@@ -48,7 +48,7 @@ jobs:
       - name: Exercise the packaged NSH entry and compatibility pages
         working-directory: frontend
         run: |
-          pnpm exec wrangler dev --local --ip 127.0.0.1 --port 8793 --config dist/server/wrangler.json > "$RUNNER_TEMP/collect-nsh-worker.log" 2>&1 &
+          pnpm exec wrangler dev --local --ip 127.0.0.1 --port 8793 --config wrangler.jsonc > "$RUNNER_TEMP/collect-nsh-worker.log" 2>&1 &
           worker_pid=$!
           trap 'kill "$worker_pid" 2>/dev/null || true' EXIT
           curl --fail --silent --show-error --retry-connrefused --retry 15 --retry-delay 1 --max-time 3 http://127.0.0.1:8793/api/health >/dev/null || { cat "$RUNNER_TEMP/collect-nsh-worker.log"; exit 1; }

@@ -3,13 +3,10 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 assets="$root/frontend/dist/client"
-[[ -f "$root/frontend/dist/server/wrangler.json" && -d "$assets" ]] || {
-  printf 'Build the frontend Worker before preparing its assets.\n' >&2
-  exit 1
-}
+mkdir -p "$root/frontend/dist"
 work=$(mktemp -d "$root/frontend/dist/.nsh-build.XXXXXXXX")
 cleanup() {
-  if [[ -d "$work/astro-client" && ! -d "$assets" ]]; then mv "$work/astro-client" "$assets"; fi
+  if [[ -d "$work/previous" && ! -d "$assets" ]]; then mv "$work/previous" "$assets"; fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -51,6 +48,7 @@ candidate="$work/package/Collect"
 for name in index.html login.html register.html settings.html translations.html sw.js manifest.webmanifest; do
   [[ -s "$candidate/$name" ]] || { printf 'Missing NSH asset %s\n' "$name" >&2; exit 1; }
 done
-cp "$assets/_headers" "$assets/.assetsignore" "$candidate/"
-mv "$assets" "$work/astro-client"
+if [[ -d "$assets" ]]; then mv "$assets" "$work/previous"; fi
 mv "$candidate" "$assets"
+# Clear the old adapter redirect so a plain Workers Builds deploy uses wrangler.jsonc.
+rm -f "$root/frontend/.wrangler/deploy/config.json"
