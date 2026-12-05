@@ -7,6 +7,7 @@ import { api, RequestError, type Preferences, type Profile, type RetentionPrevie
 import { appearance, saveAppearance } from "./appearance";
 
 export function Settings(props: { onBack: () => void; onExpired: () => void }) {
+  const section = signal<"reading" | "profile">("reading");
   const preferences = signal<Preferences | null>(null);
   const profile = signal<Profile | null>(null);
   const name = signal("");
@@ -32,7 +33,9 @@ export function Settings(props: { onBack: () => void; onExpired: () => void }) {
   }
   function load() {
     void run(async () => {
-      const [settings, info] = await Promise.all([api.preferences(), api.profile()]);
+      profile.set(null); preferences.set(null); png.set(""); crop.set(false);
+      const info = await api.profile();
+      const settings = await api.preferences(info.id);
       if (!alive) return;
       preferences.set(settings); days.set(settings.articleRetentionDays);
       profile.set(info); name.set(info.name); preview.set(null); crop.set(false); png.set("");
@@ -40,10 +43,10 @@ export function Settings(props: { onBack: () => void; onExpired: () => void }) {
   }
   function retain(confirmed: boolean) {
     void run(async () => {
-      const impact = confirmed ? preview() : await api.previewRetention(days());
+      const impact = confirmed ? preview() : await api.previewRetention(profile()!.id, days());
       if (!alive || !impact) return;
       if (!confirmed && impact.days < impact.previousDays) { preview.set(impact); return; }
-      const result = await api.saveRetention(impact, confirmed);
+      const result = await api.saveRetention(profile()!.id, impact, confirmed);
       if (!alive) return;
       preferences.set({ ...preferences()!, ...result }); days.set(result.articleRetentionDays); preview.set(null);
     });
@@ -53,7 +56,7 @@ export function Settings(props: { onBack: () => void; onExpired: () => void }) {
       const encoded = png().slice("data:image/png;base64,".length);
       if (!encoded || encoded.length > Math.ceil(1048576 / 3) * 4) throw new Error("裁剪后的头像超过 1 MB");
       const bytes = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
-      const saved = await api.uploadAvatar(bytes);
+      const saved = await api.uploadAvatar(profile()!.id, bytes);
       if (alive) { profile.set(saved); crop.set(false); png.set(""); }
     }, "头像已保存");
   }
@@ -66,11 +69,15 @@ export function Settings(props: { onBack: () => void; onExpired: () => void }) {
     <Scroll style={{ flex: 1 }}><View style={{ gap: 10 }}>
       <Action label="重新加载设置" onPress={load} />
       <If when={!!preferences() && !!profile()}>
-        <Choice accessibilityLabel="外观" value={appearance()} items={[{value:"system",title:"跟随系统"},{value:"light",title:"浅色"},{value:"dark",title:"深色"}]}
+        <View style={{ flexDirection: "row", gap: 6 }}>
+          <Action label="阅读设置" onPress={() => section.set("reading")} />
+          <Action label="个人资料" onPress={() => section.set("profile")} />
+        </View>
+        <If when={section() === "reading"}><Choice accessibilityLabel="外观" value={appearance()} items={[{value:"system",title:"跟随系统"},{value:"light",title:"浅色"},{value:"dark",title:"深色"}]}
           onChange={({value}) => { if (value === "system" || value === "light" || value === "dark") void run(() => saveAppearance(value)); }} />
         <Choice accessibilityLabel="文章排序" value={preferences()!.articleSortOrder} items={[{value:"desc",title:"最新发布优先"},{value:"asc",title:"最早发布优先"}]}
           onChange={({value}) => { if (value === "asc" || value === "desc") void run(async () => {
-            const result = await api.saveSort(value);
+            const result = await api.saveSort(profile()!.id, value);
             if (alive) preferences.set({ ...preferences()!, ...result });
           }, "排序已保存"); }} />
         <Text>到期文章会从账号和各设备清理，包括未读文章。收藏和稍后阅读持续保留，取消保护后至少保留 7 天。</Text>
@@ -79,16 +86,17 @@ export function Settings(props: { onBack: () => void; onExpired: () => void }) {
         <If when={days() !== preferences()!.articleRetentionDays && !preview()}><Action label="保存期限" onPress={() => retain(false)} /></If>
         <If when={!!preview()}><Text>预计立即清理 {preview()?.count} 篇文章。确认缩短为 {preview()?.days} 天？</Text>
           <Action label="确认并保存" onPress={() => retain(true)} /><Action label="取消缩短" onPress={() => { if (!busy()) { preview.set(null); days.set(preferences()!.articleRetentionDays); } }} /></If>
-        <Text style={{fontWeight:"bold"}}>个人资料</Text><Text>{profile()?.email}</Text>
+        </If>
+        <If when={section() === "profile"}><Text>{profile()?.email}</Text>
         <Input accessibilityLabel="显示名称" value={name()} maxLength={40} readonly={busy()} onChange={({value}) => name.set(value)} style={{ height:44, padding:8 }} />
         <If when={!!name().trim() && name().trim() !== profile()?.name}><Action label="保存名称" onPress={() => run(async () => {
-          const saved = await api.rename(name().trim()); if (alive) { profile.set(saved); name.set(saved.name); }
+          const saved = await api.rename(profile()!.id, name().trim()); if (alive) { profile.set(saved); name.set(saved.name); }
         }, "名称已保存")} /></If>
         <If when={!!profile()?.image}><Image src={new URL(profile()!.image!, UrlScheme.url()!).href} accessibilityLabel="当前头像" style={{width:80,height:80}} />
-          <Action label="移除头像" onPress={() => run(async () => { const saved = await api.removeAvatar(); if (alive) profile.set(saved); }, "头像已移除")} /></If>
+          <Action label="移除头像" onPress={() => run(async () => { const saved = await api.removeAvatar(profile()!.id); if (alive) profile.set(saved); }, "头像已移除")} /></If>
         <Action label={crop() ? "取消更新头像" : "更新头像"} onPress={() => { if (!busy()) { crop.set(!crop()); png.set(""); } }} />
-        <If when={crop()}><AvatarCrop onPreview={value => { if (!busy()) png.set(value.startsWith("data:image/png;base64,") ? value : ""); }} />
-          <If when={!!png()}><Action label="保存头像" onPress={avatar} /></If></If>
+        <If when={crop()}><If when={!!png()}><Action label="保存头像" onPress={avatar} /></If><AvatarCrop onPreview={value => { if (!busy()) png.set(value.startsWith("data:image/png;base64,") ? value : ""); }} />
+        </If></If>
       </If>
     </View></Scroll>
   </View>;

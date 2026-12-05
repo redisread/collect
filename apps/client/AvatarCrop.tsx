@@ -1,9 +1,9 @@
-import { colorScheme, WebView } from "nsh";
+import { WebView } from "nsh";
 
 // The Web player embeds this local editor in an isolated document. It sends only
 // the rendered PNG back. The authenticated upload stays in the parent client.
 const editor = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>body{font:16px system-ui;margin:4px;color:inherit}label,canvas{display:block;margin:8px 0}canvas{width:112px;height:112px}input{max-width:100%}[hidden]{display:none}</style>
+<style>body{color-scheme:light dark;background:Canvas;color:CanvasText;font:16px system-ui;margin:4px}label,canvas{display:block;margin:8px 0}canvas{width:112px;height:112px}input{max-width:100%}[hidden]{display:none}</style>
 <label>选择头像 <input type="file" accept="image/png,image/jpeg,image/webp"></label>
 <section hidden><canvas width="512" height="512" aria-label="正方形裁剪预览"></canvas>
 <label>裁剪位置 <input type="range" min="0" max="100" value="50"></label></section>
@@ -14,7 +14,9 @@ const section = document.querySelector('section'), canvas = document.querySelect
 let source, generation = 0;
 function draw() {
   const side = Math.min(source.width, source.height), fraction = Number(slider.value) / 100;
-  canvas.getContext('2d').drawImage(source, (source.width-side)*fraction, (source.height-side)*fraction, side, side, 0, 0, 512, 512);
+  const context = canvas.getContext('2d');
+  context.clearRect(0, 0, 512, 512);
+  context.drawImage(source, (source.width-side)*fraction, (source.height-side)*fraction, side, side, 0, 0, 512, 512);
   window.nsh.postMessage(canvas.toDataURL('image/png'));
 }
 file.onchange = async () => {
@@ -34,6 +36,6 @@ slider.oninput = draw;
 </script>`;
 
 export function AvatarCrop(props: { onPreview: (png: string) => void }) {
-  return <WebView html={editor + (colorScheme() === "dark" ? "<style>body{color:#eee;color-scheme:dark}</style>" : "")}
+  return <WebView html={editor}
     style={{ height: 220 }} onMessage={({ data }) => props.onPreview(data)} />;
 }
