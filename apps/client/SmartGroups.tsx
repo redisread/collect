@@ -72,7 +72,8 @@ export function SmartGroups(props: { feeds: Feed[]; onExpired: () => void }) {
         </If>
       </View>}</Each>
     </If>
-    <If when={editing()}>
+    <If when={editing() && busy()}><Text>正在保存分组…</Text></If>
+    <If when={editing() && !busy()}>
       <Input accessibilityLabel="分组名称" placeholder="分组名称" value={name()} onChange={({value}) => name.set(value)} style={fieldStyle} />
       <Choice accessibilityLabel="条件关系" value={logic()} items={[{value:"AND",title:"满足全部条件"},{value:"OR",title:"满足任一条件"}]} onChange={({value}) => logic.set(value === "OR" ? "OR" : "AND")} />
       <Each of={conditions()} key={row => row.key}>{row => <View style={{ gap: 4 }}>

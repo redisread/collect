@@ -58,6 +58,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   }
 
   async function show(target: Route, refresh = false) {
+    const returningToUnread = !!route().article && !target.article && target.searchFilter === "unread";
     const ticket = ++generation;
     route.set(target);
     if (active()?.id !== target.article) {
@@ -65,7 +66,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       active.set(null);
     }
     const scope = JSON.stringify([target.feed, !!target.starred, target.query, target.group, target.folder, target.searchFilter]);
-    const loadList = refresh || loadedFeed !== scope;
+    const loadList = refresh || returningToUnread || loadedFeed !== scope;
     if (loadedFeed !== scope) { articles.set([]); total.set(0); loadedFeed = undefined; }
     loading.set(true);
     error.set("");
@@ -90,6 +91,13 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
           void saveProgress(item.id, pending.value, pending.keys);
         }
         active.set(item);
+        if (target.searchFilter === "unread") {
+          const result = await api.list(target, 1);
+          if (ticket !== generation) return;
+          articles.set(result.articles);
+          total.set(result.total);
+          page = 1;
+        }
       }
     } catch (cause) {
       if (ticket === generation && target.article && cause instanceof RequestError && cause.status === 404) {
@@ -104,8 +112,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     const old = route();
     if (old.query === target.query && old.group === target.group && old.folder === target.folder && old.searchFilter === target.searchFilter && !!old.starred === !!target.starred && old.feed === target.feed && old.article === target.article && old.subscriptions === target.subscriptions) return;
     writeRoute(target, replace);
-    const returningToUnread = !!old.article && !target.article && target.searchFilter === "unread";
-    void show(target, returningToUnread);
+    void show(target);
   }
 
   function list(feed?: string, starred = false) {
@@ -143,16 +150,20 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
 
   async function refresh() {
     void show(route(), true);
-    try {
-      const [sources, folderList, smartList] = await Promise.all([api.feeds(), api.folders(), api.smartGroups()]);
-      if (!alive) return;
-      feeds.set(sources);
-      folders.set(folderList);
-      groups.set(smartList);
-      if (route().group && !smartList.some(g => g.id === route().group)) go({ feed: "", article: "", subscriptions: false }, true);
-      if (route().feed && !sources.some(feed => feed.id === route().feed)) go({ ...route(), feed: "" }, true);
-    }
-    catch (cause) { failed(cause, "订阅加载失败，请刷新"); }
+    await Promise.all([
+      api.feeds().then(sources => {
+        if (!alive) return;
+        feeds.set(sources);
+        if (route().feed && !sources.some(feed => feed.id === route().feed)) go({ ...route(), feed: "" }, true);
+      }).catch(cause => failed(cause, "订阅加载失败，请刷新")),
+      api.folders().then(items => { if (alive) folders.set(items); })
+        .catch(cause => failed(cause, "文件夹加载失败，请刷新")),
+      api.smartGroups().then(items => {
+        if (!alive) return;
+        groups.set(items);
+        if (route().group && !items.some(g => g.id === route().group)) go({ feed: "", article: "", subscriptions: false }, true);
+      }).catch(cause => failed(cause, "智能分组加载失败，请刷新")),
+    ]);
   }
 
   async function step(delta: number) {
