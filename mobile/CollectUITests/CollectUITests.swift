@@ -73,6 +73,12 @@ final class CollectUITests: XCTestCase {
     app.buttons["登录"].tap()
     let article = app.buttons["Offline reader fixture"]
     XCTAssertTrue(article.waitForExistence(timeout: 20), app.debugDescription)
+    // Password AutoFill can present its save sheet after the library is visible.
+    // Dismiss it before driving the reader with this disposable fixture account.
+    let later = app.sheets.buttons.matching(
+      NSPredicate(format: "label IN %@", ["以后", "稍后", "Not Now", "Later"])
+    ).firstMatch
+    if later.waitForExistence(timeout: 20) { later.tap() }
     article.tap()
     let favorite = app.buttons["收藏"]
     XCTAssertTrue(favorite.waitForExistence(timeout: 10), app.debugDescription)
