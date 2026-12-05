@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.TreeMap;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -80,6 +81,40 @@ final class OfflineLibrary implements AutoCloseable {
         return item;
     }
 
+    // Online cursors may point at evicted pages. Rebuild a keyset over the rows
+    // actually on disk, including opened articles whose original page was evicted.
+    JSONObject cachedPage(String after) throws JSONException {
+        List<String> pages = ids("SELECT id FROM documents WHERE kind='page' ORDER BY rowid");
+        List<String> bodies = ids("SELECT id FROM documents WHERE kind='article'");
+        if (pages.isEmpty() && bodies.isEmpty()) return null;
+        TreeMap<String, JSONObject> rows = new TreeMap<>();
+        for (String cursor : pages) {
+            JSONArray articles = read("page", cursor).getJSONArray("articles");
+            for (int i = 0; i < articles.length(); i++) {
+                JSONObject row = articles.getJSONObject(i);
+                rows.put(row.getString("id"), row);
+            }
+        }
+        for (String id : bodies) {
+            if (rows.containsKey(id)) continue;
+            JSONObject item = read("article", id);
+            item.remove("content");
+            item.remove("contentText");
+            item.remove("images");
+            rows.put(id, item);
+        }
+        JSONArray page = new JSONArray();
+        Object next = JSONObject.NULL;
+        for (JSONObject row : rows.tailMap(after, false).values()) {
+            if (page.length() == 200) {
+                next = page.getJSONObject(199).getString("id");
+                break;
+            }
+            page.put(row);
+        }
+        return new JSONObject().put("articles", page).put("next", next);
+    }
+
     JSONObject pageWithLocalEdits(JSONObject page) throws JSONException {
         Map<String, Boolean> edits = new HashMap<>();
         try (Cursor cursor = db.rawQuery("SELECT id,value FROM favorites", null)) {
@@ -90,9 +125,6 @@ final class OfflineLibrary implements AutoCloseable {
             JSONObject article = articles.getJSONObject(i);
             Boolean value = edits.get(article.getString("id"));
             if (value != null) article.put("isStarred", value);
-        }
-        if (page.optBoolean("offline") && !page.isNull("next") && read("page", page.getString("next")) == null) {
-            page.put("next", JSONObject.NULL);
         }
         return page.put("pending", !edits.isEmpty());
     }
@@ -106,14 +138,17 @@ final class OfflineLibrary implements AutoCloseable {
                 JSONArray articles = page.getJSONArray("articles");
                 for (int i = 0; i < articles.length(); i++) {
                     if (articles.getJSONObject(i).getString("id").equals(id)) {
-                        articles.put(i, row);
+                        if (row == null) articles.remove(i);
+                        else articles.put(i, row);
                         save("page", cursor, page);
                         break;
                     }
                 }
             }
             JSONObject body = read("article", id);
-            if (body != null) {
+            if (row == null) {
+                db.delete("documents", "kind=? AND id=?", new String[]{"article", id});
+            } else if (body != null) {
                 for (java.util.Iterator<String> keys = row.keys(); keys.hasNext();) {
                     String key = keys.next();
                     body.put(key, row.get(key));

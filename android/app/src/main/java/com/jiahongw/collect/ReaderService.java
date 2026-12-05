@@ -62,7 +62,7 @@ final class ReaderService {
                 for (String id : library.pending()) {
                     try {
                         JSONObject row = sendFavorite(library, id, token);
-                        if (row != null) updates.put(row);
+                        updates.put(row);
                     } catch (IOException offline) { break; }
                 }
                 return new JSONObject().put("rows", updates).put("pending", !library.pending().isEmpty());
@@ -85,7 +85,6 @@ final class ReaderService {
                 library.enqueue(id, value, version);
                 try {
                     JSONObject row = sendFavorite(library, id, token);
-                    if (row == null) throw new Failure("文章不存在");
                     return row;
                 } catch (IOException offline) {
                     return new JSONObject().put("id", id).put("isStarred", value).put("pending", true);
@@ -105,7 +104,7 @@ final class ReaderService {
         JSONObject fresh;
         try { fresh = request("GET", path, token, null).getJSONObject("data"); }
         catch (IOException offline) {
-            JSONObject cached = library.read(kind, id);
+            JSONObject cached = kind.equals("page") ? library.cachedPage(id) : library.read(kind, id);
             if (cached == null) throw new Failure(kind.equals("article") ? "这篇正文尚未缓存，请联网打开" : "尚无离线列表，请联网刷新");
             return cached.put("offline", true);
         }
@@ -119,14 +118,16 @@ final class ReaderService {
         JSONObject row;
         try { row = request("PATCH", path, token, intent).getJSONObject("data"); }
         catch (Failure failure) {
-            if (failure.status == 404) { library.discardFavorite(id); return null; }
+            if (failure.status == 404) {
+                library.reconcile(id, null, true);
+                return new JSONObject().put("id", id).put("removed", true);
+            }
             if (failure.status != 409 || failure.current == null) throw failure;
             // A dropped response may mean the first write already succeeded.
             row = failure.current;
-            if (row.getBoolean("isStarred") != intent.getBoolean("value")) {
-                intent.put("version", row.getLong("starVersion"));
-                row = request("PATCH", path, token, intent).getJSONObject("data");
-            }
+            boolean conflict = row.getBoolean("isStarred") != intent.getBoolean("value");
+            library.reconcile(id, row, true);
+            return row.put("conflict", conflict);
         }
         library.reconcile(id, row, true);
         return row;
@@ -150,6 +151,7 @@ final class ReaderService {
                 }
             }
             int status = connection.getResponseCode();
+            if (status == 408 || status == 429 || status >= 500) throw new IOException("服务暂不可用");
             if (status == 401 && token != null) throw new Failure(status, "请重新登录", null);
             if (status == 409) {
                 try (BufferedReader input = new BufferedReader(new InputStreamReader(connection.getErrorStream(), StandardCharsets.UTF_8))) {

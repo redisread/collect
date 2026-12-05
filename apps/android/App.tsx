@@ -6,7 +6,7 @@ import { Action } from "../client/Action";
 import { foreground, inputColors } from "../client/appearance";
 import type { Article } from "../client/api";
 
-type Row = Article & { starVersion: number; readVersion: number; offline?: boolean; pending?: boolean };
+type Row = Article & { starVersion: number; readVersion: number; offline?: boolean; pending?: boolean; removed?: boolean; conflict?: boolean };
 type Page = { articles: Row[]; next: string | null; offline?: boolean; pending: boolean };
 
 async function call<T>(name: string, args = {}): Promise<T> {
@@ -76,6 +76,13 @@ function App() {
   }
 
   function updateRow(updated: Partial<Row> & {id: string}) {
+    if (updated.removed) {
+      rows.set(rows().filter(item => item.id !== updated.id));
+      if (current()?.id === updated.id) current.set(null);
+      message.set("文章已删除，收藏未同步");
+      return;
+    }
+    if (updated.conflict) message.set("文章已在其他设备修改，保留服务端收藏状态");
     rows.set(rows().map(item => item.id === updated.id ? {...item, ...updated} : item));
     if (current()?.id === updated.id) current.set({...current()!, ...updated});
   }
