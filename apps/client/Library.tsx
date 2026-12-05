@@ -5,6 +5,7 @@ import { ArticleRow } from "./ArticleRow";
 import { openUrl, PanResponder, type ViewRef } from "nsh";
 import { Action } from "./Action";
 import { SearchForm } from "./SearchForm";
+import { translateInBrowser } from "../../frontend/src/lib/translate-browser";
 import { ArticleDocument } from "./ArticleDocument";
 import { Reader } from "./Reader";
 import { readRoute, writeRoute, type Route } from "./navigation";
@@ -371,7 +372,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       <If when={wide() || !!route().article}>
         <View style={{ flex: 1, gap: 12, padding: wide() ? 28 : 2, backgroundColor: colorScheme() === "dark" ? "#1b1c1e" : "#ffffff", borderRadius: 12 }}>
           <Each of={active() ? [active()!] : []} key={item => item.id + ":" + (item.content ?? "")}>{item =>
-            <Reader renderDocument={renderBody=><ArticleDocument hideTools={!readerTools()} article={item()} renderBody={renderBody}/>} navigation={{
+            <Reader renderDocument={renderBody=><ArticleDocument browserTranslate={translateInBrowser} hideTools={!readerTools()} article={item()} renderBody={renderBody}/>} navigation={{
               next: (removedIndex() ?? (articles().findIndex(a => a.id === item().id) + 1)) < total() ? () => { void step(1); } : undefined,
               toolsVisible: readerTools(), toggleTools: () => readerTools.set(!readerTools()),
             }} onRef={ref=>{detailFocus=ref; if (pendingDetailFocus === item().id) { pendingDetailFocus=""; ref.focus(); }}} feed={feeds().find(f=>f.id===item().feedId)} onAutoExtract={autoExtract} article={item()} onStar={()=>flag("isStarred")} onRead={()=>flag("isRead")} onLater={()=>flag("isReadLater")} onOriginal={original} onExtract={extract} onBack={() => list()} onProgress={saveProgress} registerFlush={flush => { flushReader = flush; }} />
