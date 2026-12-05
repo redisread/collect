@@ -1,11 +1,11 @@
 import { foreground } from "./appearance";
-import { keymap, cleanup, Scroll, signal, Text, View, type ViewRef, type ScrollRef } from "nsh";
+import { keymap, cleanup, Scroll, signal, Text, View, type JSX, type ViewRef, type ScrollRef } from "nsh";
 import { Application } from "nsh/desktop";
-import { ArticleDocument } from "./ArticleDocument";
+export type RenderBody = (body: JSX.Element) => JSX.Element;
 import type { Article, Feed } from "./api";
 import { Action } from "./Action";
 
-export function Reader(props: { article: Article; feed?: Feed; onAutoExtract:()=>void; onRef:(ref:ViewRef)=>void; onBack: () => void; onStar: () => void; onLater: () => void; onRead: () => void; onOriginal: () => void; onExtract: () => void; registerFlush: (flush: (() => void) | undefined) => void; onProgress: (id: string, value: number) => Promise<void> }) {
+export function Reader(props: { renderDocument: (renderBody: RenderBody) => JSX.Element; immediateProgress?: boolean; article: Article; feed?: Feed; onAutoExtract:()=>void; onRef:(ref:ViewRef)=>void; onBack: () => void; onStar: () => void; onLater: () => void; onRead: () => void; onOriginal: () => void; onExtract: () => void; registerFlush: (flush: (() => void) | undefined) => void; onProgress: (id: string, value: number) => Promise<void> }) {
   const id = props.article.id;
   const percent = signal(props.article.readingProgress ?? 0);
   let scroller: ScrollRef | undefined;
@@ -54,7 +54,7 @@ export function Reader(props: { article: Article; feed?: Feed; onAutoExtract:()=
       <If when={!!props.feed}><Action label={props.feed?.autoExtract ? "已启用自动抓取原文" : "为此订阅源自动抓取原文"} onPress={props.onAutoExtract}/></If>
       <Text style={{ color: foreground() }}>{percent()}%</Text>
     </View>
-    <ArticleDocument article={props.article} renderBody={body => (
+    {props.renderDocument(body => (
     <Scroll style={{ flex: 1 }} ref={ref => { scroller = ref; restorePosition(); }}
       onLayout={({ bounds }) => { viewport = bounds.size.height; restorePosition(); }}
       onWheel={() => { expectedOffset = undefined; }}
@@ -72,13 +72,14 @@ export function Reader(props: { article: Article; feed?: Feed; onAutoExtract:()=
         percent.set(next);
         dirty = true;
         clearTimeout(timer);
-        timer = setTimeout(flush, 200);
+        if (props.immediateProgress) void flush();
+        else timer = setTimeout(flush, 200);
       }}>
       <View style={{ gap: 16 }} onLayout={({ bounds }) => { content = bounds.size.height; restorePosition(); }}>
         <Text style={{ color: foreground(), fontSize: 24, fontWeight: "bold" }}>{props.article.title}</Text>
         {body}
       </View>
     </Scroll>
-    )} />
+    ))}
   </View>;
 }

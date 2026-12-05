@@ -5,6 +5,7 @@ import { ArticleRow } from "./ArticleRow";
 import { openUrl, PanResponder, type ViewRef } from "nsh";
 import { Action } from "./Action";
 import { SearchForm } from "./SearchForm";
+import { ArticleDocument } from "./ArticleDocument";
 import { Reader } from "./Reader";
 import { readRoute, writeRoute, type Route } from "./navigation";
 
@@ -323,7 +324,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       <If when={wide() || !!route().article}>
         <View style={{ flex: 1, gap: 8 }}>
           <Each of={active() ? [active()!] : []} key={item => item.id + ":" + (item.content ?? "")}>{item =>
-            <Reader onRef={ref=>{detailFocus=ref; if (pendingDetailFocus === item().id) { pendingDetailFocus=""; ref.focus(); }}} feed={feeds().find(f=>f.id===item().feedId)} onAutoExtract={autoExtract} article={item()} onStar={()=>flag("isStarred")} onRead={()=>flag("isRead")} onLater={()=>flag("isReadLater")} onOriginal={original} onExtract={extract} onBack={() => list()} onProgress={saveProgress} registerFlush={flush => { flushReader = flush; }} />
+            <Reader renderDocument={renderBody=><ArticleDocument article={item()} renderBody={renderBody}/>} onRef={ref=>{detailFocus=ref; if (pendingDetailFocus === item().id) { pendingDetailFocus=""; ref.focus(); }}} feed={feeds().find(f=>f.id===item().feedId)} onAutoExtract={autoExtract} article={item()} onStar={()=>flag("isStarred")} onRead={()=>flag("isRead")} onLater={()=>flag("isReadLater")} onOriginal={original} onExtract={extract} onBack={() => list()} onProgress={saveProgress} registerFlush={flush => { flushReader = flush; }} />
           }</Each>
           <If when={!active()}>
             <Text style={{ color: foreground() }}>{loading() ? "正在加载…" : route().article ? "无法打开文章" : "选择文章开始阅读"}</Text>
