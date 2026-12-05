@@ -19,9 +19,10 @@ export class RequestError extends Error {
   }
 }
 
-async function request<T>(path: string, method = "GET", data?: object): Promise<T> {
+async function request<T>(path: string, method = "GET", data?: object, keepalive = false): Promise<T> {
   const response = await fetch("/api/" + path, {
     method,
+    keepalive,
     credentials: "same-origin",
     headers: data ? { "Content-Type": "application/json" } : undefined,
     body: data ? JSON.stringify(data) : undefined,
@@ -30,8 +31,8 @@ async function request<T>(path: string, method = "GET", data?: object): Promise<
   return await response.json() as T;
 }
 
-async function data<T>(path: string, method = "GET", payload?: object) {
-  const result = await request<{success: boolean; data: T}>(path, method, payload);
+async function data<T>(path: string, method = "GET", payload?: object, keepalive = false) {
+  const result = await request<{success: boolean; data: T}>(path, method, payload, keepalive);
   if (!result.success) throw new Error("请求失败");
   return result.data;
 }
@@ -44,6 +45,6 @@ export const api = {
   list: (feedId: string, page: number) =>
     data<{ articles: Article[]; total: number }>("articles?page=" + page + (feedId ? "&feedId=" + encodeURIComponent(feedId) : "")),
   detail: (id: string) => data<Article>("articles/" + encodeURIComponent(id)),
-  progress: (id: string, progress: number) => data<Article>("articles/" + encodeURIComponent(id) + "/progress", "PUT", { progress }),
+  progress: (id: string, progress: number) => data<Article>("articles/" + encodeURIComponent(id) + "/progress", "PUT", { progress }, true),
   star: (article: Article) => data<Article>("articles/" + encodeURIComponent(article.id), "PUT", { isStarred: !article.isStarred }),
 };

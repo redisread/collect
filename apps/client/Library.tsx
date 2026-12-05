@@ -19,6 +19,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void }) 
   let savingStar = false;
   let writes = Promise.resolve();
   let alive = true;
+  let flushReader: (() => void) | undefined;
 
   function failed(cause: unknown, message: string) {
     if (!alive) return;
@@ -28,12 +29,16 @@ export function Library(props: { onExpired: () => void; onLogout: () => void }) 
 
   function saveProgress(id: string, value: number) {
     writes = writes.then(async () => { await api.progress(id, value); }).catch(cause => failed(cause, "阅读进度保存失败"));
+    return writes;
   }
 
   async function show(target: Route, refresh = false) {
     const ticket = ++generation;
     route.set(target);
-    if (active()?.id !== target.article) active.set(null);
+    if (active()?.id !== target.article) {
+      flushReader?.();
+      active.set(null);
+    }
     const loadList = refresh || loadedFeed !== target.feed;
     if (loadedFeed !== target.feed) { articles.set([]); total.set(0); loadedFeed = undefined; }
     loading.set(true);
@@ -72,6 +77,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void }) 
   async function more() {
     if (loading()) return;
     const ticket = generation;
+    if (error() === "加载下一页失败，请重试") error.set("");
     loading.set(true);
     try {
       const result = await api.list(route().feed, page + 1);
@@ -103,11 +109,20 @@ export function Library(props: { onExpired: () => void; onLogout: () => void }) 
 
   async function step(delta: number) {
     if (loading()) return;
+    const ticket = generation;
     const id = route().article;
-    const index = articles().findIndex(row => row.id === id);
+    let index = articles().findIndex(row => row.id === id);
+    // A deep link can open an article beyond the currently loaded page.
+    while (id && index < 0 && articles().length < total()) {
+      const before = articles().length;
+      await more();
+      if (generation !== ticket || articles().length === before) return;
+      index = articles().findIndex(row => row.id === id);
+    }
+    if (id && index < 0) return;
     const next = index < 0 ? 0 : index + delta;
     if (next === articles().length && next < total()) await more();
-    if (route().article === id && articles()[next]) open(articles()[next].id);
+    if (generation === ticket && articles()[next]) open(articles()[next].id);
   }
 
   cleanup(UrlScheme.on("change", address => { void show(readRoute(address.url)); }));
@@ -121,7 +136,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void }) 
   return <View style={{ flex: 1, gap: 8 }}>
     <View style={{ flexDirection: "row", gap: 8 }}>
       <Action label="刷新" onPress={refresh} />
-      <Action label="退出登录" onPress={async () => { active.set(null); await writes; props.onLogout(); }} />
+      <Action label="退出登录" onPress={async () => { flushReader?.(); await writes; props.onLogout(); }} />
       <If when={!wide() && !route().subscriptions && !route().article}>
         <Action label="选择订阅" onPress={() => go({ ...route(), article: "", subscriptions: true })} />
       </If>
@@ -150,7 +165,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void }) 
       <If when={wide() || !!route().article}>
         <View style={{ flex: 1, gap: 8 }}>
           <Each of={active() ? [active()!] : []} key={item => item.id}>{item =>
-            <Reader article={item()} onStar={star} onBack={() => list()} onProgress={saveProgress} />
+            <Reader article={item()} onStar={star} onBack={() => list()} onProgress={saveProgress} registerFlush={flush => { flushReader = flush; }} />
           }</Each>
           <If when={!active()}>
             <Text>{loading() ? "正在加载…" : route().article ? "无法打开文章" : "选择文章开始阅读"}</Text>

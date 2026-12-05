@@ -1,9 +1,10 @@
 import { cleanup, Scroll, signal, Text, View, type ScrollRef } from "nsh";
+import { Application } from "nsh/desktop";
 import { TextView } from "nsh/base";
 import type { Article } from "./api";
 import { Action } from "./Action";
 
-export function Reader(props: { article: Article; onBack: () => void; onStar: () => void; onProgress: (id: string, value: number) => void }) {
+export function Reader(props: { article: Article; onBack: () => void; onStar: () => void; registerFlush: (flush: (() => void) | undefined) => void; onProgress: (id: string, value: number) => Promise<void> }) {
   const id = props.article.id;
   const percent = signal(props.article.readingProgress ?? 0);
   let scroller: ScrollRef | undefined;
@@ -26,11 +27,14 @@ export function Reader(props: { article: Article; onBack: () => void; onStar: ()
 
   function flush() {
     clearTimeout(timer);
-    if (dirty) props.onProgress(id, percent());
+    if (!dirty) return;
     dirty = false;
+    return props.onProgress(id, percent());
   }
 
-  cleanup(flush);
+  props.registerFlush(flush);
+  cleanup(Application.on("quit", flush));
+  cleanup(() => { void flush(); props.registerFlush(undefined); });
   return <View style={{ flex: 1, gap: 8 }}>
     <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
       <Action label="返回列表" onPress={props.onBack} />
