@@ -57,6 +57,11 @@ final class ReaderService {
                 catch (IOException offline) { /* Local sign-out still completes. */ }
                 return new JSONObject();
             }
+            if (action.equals("articles") || action.equals("article") || action.equals("subscription")) {
+                try { reconcileUncertainSubscriptions(library, token); }
+                catch (IOException unavailable) { /* Offline reads use the last confirmed library. */ }
+            }
+            if (action.equals("subscription")) return subscription(library, token, args);
             if (action.equals("sync")) {
                 JSONArray updates = new JSONArray();
                 for (String id : library.pending()) {
@@ -100,6 +105,94 @@ final class ReaderService {
         }
     }
 
+    // A disconnect can lose the response after the server commits an unsubscribe.
+    // Read back the result without issuing a second destructive request.
+    private void reconcileUncertainSubscriptions(OfflineLibrary library, String token) throws Exception {
+        for (String id : library.unsubscribeChecks()) {
+            String encoded = Uri.encode(id);
+            JSONObject feed;
+            try { feed = request("GET", "/api/feeds/" + encoded, token, null).getJSONObject("data"); }
+            catch (Failure failure) {
+                if (failure.status != 404) throw failure;
+                library.applyUnsubscribe(new JSONArray().put(id), new JSONArray());
+                continue;
+            }
+            if (feed.isNull("unsubscribedAt")) {
+                library.finishCheck(id);
+                continue;
+            }
+            JSONArray retained = new JSONArray();
+            String after = "";
+            do {
+                JSONObject page = request("GET", "/api/native/articles?feedId=" + encoded + "&after=" + Uri.encode(after), token, null)
+                        .getJSONObject("data");
+                JSONArray rows = page.getJSONArray("articles");
+                for (int i = 0; i < rows.length(); i++) retained.put(rows.getJSONObject(i));
+                after = page.isNull("next") ? "" : page.getString("next");
+            } while (!after.isEmpty());
+            library.applyUnsubscribe(new JSONArray().put(id), retained);
+        }
+    }
+
+    private JSONObject subscription(OfflineLibrary library, String token, JSONObject args) throws Exception {
+        String operation = args.getString("operation");
+        if (operation.equals("feeds") || operation.equals("folders")) {
+            try {
+                JSONObject list = request("GET", "/api/" + operation, token, null);
+                library.save("subscriptions", operation, list);
+                return list;
+            } catch (IOException unavailable) {
+                JSONObject cached = library.read("subscriptions", operation);
+                if (cached == null) throw new Failure("订阅列表尚未缓存，请联网刷新");
+                return cached;
+            }
+        }
+        String path;
+        String method = "POST";
+        JSONObject body = new JSONObject(args.toString());
+        body.remove("operation");
+        switch (operation) {
+            case "addFeed": path = "/api/feeds"; break;
+            case "moveFeeds": path = "/api/feeds/batch/move"; break;
+            case "addFolder": path = "/api/folders"; break;
+            case "orderFolders": path = "/api/folders/reorder"; break;
+            case "updateFeed":
+            case "renameFolder":
+            case "removeFolder": {
+                String id = body.getString("id");
+                if (id.isEmpty() || id.equals(".") || id.equals("..")) throw new Failure("无效的订阅或文件夹");
+                body.remove("id");
+                path = (operation.equals("updateFeed") ? "/api/feeds/" : "/api/folders/") + Uri.encode(id);
+                method = operation.equals("removeFolder") ? "DELETE" : "PUT";
+                break;
+            }
+            case "unsubscribe":
+                // Serialize this with favorite edits on the native request queue.
+                // The server deletes unstarred articles as part of unsubscribe.
+                for (String id : library.pending()) {
+                    try {
+                        sendFavorite(library, id, token);
+                    } catch (IOException unavailable) {
+                        throw new Failure("尚有收藏未同步，请联网后再退订");
+                    }
+                }
+                if (library.acknowledgeFavoriteConflicts(body.getJSONArray("ids")))
+                    throw new Failure("收藏状态已在其他设备修改，请核对后再次确认退订");
+                library.trackUnsubscribe(body.getJSONArray("ids"));
+                path = "/api/feeds/batch/unsubscribe";
+                break;
+            default: throw new Failure("未知订阅操作");
+        }
+        JSONObject result;
+        try { result = request(method, path, token, method.equals("DELETE") ? null : body); }
+        catch (IOException unavailable) { throw new Failure("暂时无法确认操作结果，请联网刷新后重试"); }
+        if (operation.equals("unsubscribe")) {
+            JSONObject change = result.getJSONObject("data");
+            library.applyUnsubscribe(body.getJSONArray("ids"), change.getJSONArray("articles"));
+        } else library.applyCatalog(operation, result.getJSONObject("data"));
+        return result;
+    }
+
     private JSONObject fetchCached(OfflineLibrary library, String kind, String id, String path, String token) throws Exception {
         JSONObject fresh;
         try { fresh = request("GET", path, token, null).getJSONObject("data"); }
@@ -126,8 +219,9 @@ final class ReaderService {
             // A dropped response may mean the first write already succeeded.
             row = failure.current;
             boolean conflict = row.getBoolean("isStarred") != intent.getBoolean("value");
+            row.put("conflict", conflict);
             library.reconcile(id, row, true);
-            return row.put("conflict", conflict);
+            return row;
         }
         library.reconcile(id, row, true);
         return row;
@@ -144,10 +238,14 @@ final class ReaderService {
             connection.setRequestProperty("Origin", BuildConfig.ORIGIN);
             if (token != null) connection.setRequestProperty("Authorization", "Bearer " + token);
             if (body != null) {
+                byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+                // Send the destructive POST once. If its response is lost, the
+                // durable check recovers via GET instead of transport-level replay.
+                if (path.equals("/api/feeds/batch/unsubscribe")) connection.setFixedLengthStreamingMode(payload.length);
                 connection.setDoOutput(true);
                 connection.setRequestProperty("Content-Type", "application/json");
                 try (OutputStream output = connection.getOutputStream()) {
-                    output.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                    output.write(payload);
                 }
             }
             int status = connection.getResponseCode();
@@ -156,7 +254,7 @@ final class ReaderService {
             if (status == 409) {
                 try (BufferedReader input = new BufferedReader(new InputStreamReader(connection.getErrorStream(), StandardCharsets.UTF_8))) {
                     JSONObject envelope = readJson(input);
-                    throw new Failure(status, "文章已在其他设备更新，请刷新后重试", envelope.optJSONObject("data"));
+                    throw new Failure(status, envelope.optString("error", envelope.optString("message", "数据已变化，请刷新后重试")), envelope.optJSONObject("data"));
                 }
             }
             if (status < 200 || status >= 300) throw new Failure(status, token == null ? "登录失败，请检查邮箱和密码" : "服务请求失败", null);

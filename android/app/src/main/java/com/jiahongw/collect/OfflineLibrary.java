@@ -8,6 +8,8 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Map;
 import java.util.TreeMap;
 import org.json.JSONArray;
@@ -22,6 +24,8 @@ final class OfflineLibrary implements AutoCloseable {
         File file = new File(context.getNoBackupFilesDir(), "reader-cache.db");
         db = SQLiteDatabase.openOrCreateDatabase(file, null);
         db.execSQL("CREATE TABLE IF NOT EXISTS documents(kind TEXT, id TEXT, data TEXT NOT NULL, PRIMARY KEY(kind,id))");
+        db.execSQL("CREATE TABLE IF NOT EXISTS favorite_conflicts(feed_id TEXT PRIMARY KEY)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS unsubscribe_checks(id TEXT PRIMARY KEY)");
         db.execSQL("CREATE TABLE IF NOT EXISTS favorites(id TEXT PRIMARY KEY, value INTEGER NOT NULL, version INTEGER NOT NULL)");
     }
 
@@ -32,6 +36,8 @@ final class OfflineLibrary implements AutoCloseable {
         try {
             db.delete("documents", null, null);
             db.delete("favorites", null, null);
+            db.delete("unsubscribe_checks", null, null);
+            db.delete("favorite_conflicts", null, null);
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
     }
@@ -155,7 +161,131 @@ final class OfflineLibrary implements AutoCloseable {
                 }
                 save("article", id, body);
             }
-            if (finishFavorite) discardFavorite(id);
+            if (finishFavorite) {
+                discardFavorite(id);
+                if (row != null && row.optBoolean("conflict")) {
+                    db.execSQL("INSERT OR IGNORE INTO favorite_conflicts VALUES(?)", new Object[]{row.getString("feedId")});
+                }
+            }
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
+    }
+
+    // Background replay can resolve a conflict just before confirmation enters the queue.
+    // Require a fresh confirmation for the affected feed even across a process restart.
+    boolean acknowledgeFavoriteConflicts(JSONArray selected) throws JSONException {
+        boolean found = false;
+        db.beginTransaction();
+        try {
+            for (int i = 0; i < selected.length(); i++) {
+                if (db.delete("favorite_conflicts", "feed_id=?", new String[]{selected.getString(i)}) > 0) found = true;
+            }
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
+        return found;
+    }
+
+    void trackUnsubscribe(JSONArray selected) throws JSONException {
+        db.beginTransaction();
+        try {
+            for (int i = 0; i < selected.length(); i++)
+                db.execSQL("INSERT OR IGNORE INTO unsubscribe_checks VALUES(?)", new Object[]{selected.getString(i)});
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
+    }
+
+    List<String> unsubscribeChecks() { return ids("SELECT id FROM unsubscribe_checks"); }
+    void finishCheck(String id) { db.delete("unsubscribe_checks", "id=?", new String[]{id}); }
+
+    void applyCatalog(String operation, JSONObject change) throws JSONException {
+        String kind = operation.endsWith("Folder") || operation.equals("orderFolders") ? "folders" : "feeds";
+        JSONObject catalog = read("subscriptions", kind);
+        if (catalog == null) return;
+        JSONArray rows = catalog.getJSONArray("data");
+        db.beginTransaction();
+        try {
+            if (operation.equals("removeFolder")) {
+                String id = change.getString("id");
+                for (int i = rows.length() - 1; i >= 0; i--) {
+                    if (id.equals(rows.getJSONObject(i).getString("id"))) rows.remove(i);
+                }
+                JSONObject feeds = read("subscriptions", "feeds");
+                if (feeds != null) {
+                    JSONArray sources = feeds.getJSONArray("data");
+                    for (int i = 0; i < sources.length(); i++) {
+                        JSONObject source = sources.getJSONObject(i);
+                        if (id.equals(source.optString("folderId"))) source.put("folderId", JSONObject.NULL);
+                    }
+                    save("subscriptions", "feeds", feeds);
+                }
+            } else if (operation.equals("orderFolders")) {
+                JSONArray folders = change.getJSONArray("folders");
+                List<JSONObject> sorted = new ArrayList<>();
+                for (int i = 0; i < folders.length(); i++) sorted.add(folders.getJSONObject(i));
+                sorted.sort(java.util.Comparator.comparingInt(folder -> folder.optInt("sortOrder")));
+                catalog.put("data", new JSONArray(sorted));
+            } else {
+                JSONArray updates = operation.equals("moveFeeds") ? change.getJSONArray("feeds") : new JSONArray().put(change);
+                for (int i = 0; i < updates.length(); i++) {
+                    JSONObject update = updates.getJSONObject(i);
+                    int index = 0;
+                    while (index < rows.length() && !rows.getJSONObject(index).getString("id").equals(update.getString("id"))) index++;
+                    JSONObject merged = index < rows.length() ? rows.getJSONObject(index) : new JSONObject();
+                    for (java.util.Iterator<String> keys = update.keys(); keys.hasNext();) {
+                        String key = keys.next();
+                        merged.put(key, update.get(key));
+                    }
+                    rows.put(index, merged);
+                }
+            }
+            save("subscriptions", kind, catalog);
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
+    }
+
+    void applyUnsubscribe(JSONArray selected, JSONArray retained) throws JSONException {
+        Set<String> feedIds = new HashSet<>();
+        for (int i = 0; i < selected.length(); i++) feedIds.add(selected.getString(i));
+        Map<String, JSONObject> kept = new HashMap<>();
+        for (int i = 0; i < retained.length(); i++) {
+            JSONObject row = retained.getJSONObject(i);
+            kept.put(row.getString("id"), row);
+        }
+        db.beginTransaction();
+        try {
+            for (String cursor : ids("SELECT id FROM documents WHERE kind='page'")) {
+                JSONObject page = read("page", cursor);
+                JSONArray rows = page.getJSONArray("articles");
+                for (int i = rows.length() - 1; i >= 0; i--) {
+                    JSONObject row = rows.getJSONObject(i);
+                    if (!feedIds.contains(row.getString("feedId"))) continue;
+                    JSONObject current = kept.get(row.getString("id"));
+                    if (current == null) rows.remove(i);
+                    else rows.put(i, current);
+                }
+                save("page", cursor, page);
+            }
+            for (String id : ids("SELECT id FROM documents WHERE kind='article'")) {
+                JSONObject article = read("article", id);
+                if (!feedIds.contains(article.getString("feedId"))) continue;
+                JSONObject current = kept.get(id);
+                if (current == null) db.delete("documents", "kind='article' AND id=?", new String[]{id});
+                else {
+                    for (java.util.Iterator<String> keys = current.keys(); keys.hasNext();) {
+                        String key = keys.next();
+                        article.put(key, current.get(key));
+                    }
+                    save("article", id, article);
+                }
+            }
+            JSONObject catalog = read("subscriptions", "feeds");
+            if (catalog != null) {
+                JSONArray feeds = catalog.getJSONArray("data");
+                for (int i = feeds.length() - 1; i >= 0; i--)
+                    if (feedIds.contains(feeds.getJSONObject(i).getString("id"))) feeds.remove(i);
+                save("subscriptions", "feeds", catalog);
+            }
+            for (String id : feedIds) finishCheck(id);
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
     }
