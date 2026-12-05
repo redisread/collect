@@ -1,4 +1,4 @@
-import { type TextViewBlock, type TextViewDocument, type TextViewInline } from "nsh/base";
+import { TextView, type TextViewBlock, type TextViewDocument, type TextViewInline } from "nsh/base";
 import type { Annotation, TextAnchor } from "./api";
 
 export function anchorOf(annotation: Annotation): TextAnchor | null {
@@ -18,17 +18,54 @@ export function locate(text: string, quote: string, offset?: number | null) {
 }
 
 // Copy joins visible paragraphs with a newline, whereas plainText joins them with a blank line.
-export function selectionResolver(plain: string) {
+export function selectionResolver(doc: TextViewDocument, plain: string) {
+  const markerAt = new Map<number, string>();
+  function indexLists(nodes: TextViewBlock[], offset: number) {
+    for (const node of nodes) {
+      const value = TextView.plainText({ blocks: [node] });
+      const start = plain.indexOf(value, offset);
+      if (start < 0) continue;
+      offset = start + value.length;
+      if (node.type === "list") {
+        let itemOffset = start;
+        node.items.forEach((item, index) => {
+          const first = item.children[0];
+          if (!first) return;
+          const at = plain.indexOf(TextView.plainText({ blocks: [first] }), itemOffset);
+          if (at < 0) return;
+          const marker = item.checked != null ? (item.checked ? "☑" : "☐") :
+            node.ordered ? String((node.start ?? 1) + index) + "." : "•";
+          markerAt.set(at, marker + " ");
+          itemOffset = indexLists(item.children, at);
+        });
+      } else if ("children" in node && node.children) {
+        indexLists(node.children, start);
+      }
+    }
+    return offset;
+  }
+  indexLists(doc.blocks, 0);
   let projection = "";
+  let withMarkers = "";
   const starts: number[] = [];
+  const markerStarts: number[] = [];
   for (let i = 0; i < plain.length; i++) {
+    const marker = markerAt.get(i) ?? "";
+    for (const char of marker) { withMarkers += char; markerStarts.push(i); }
+    markerStarts.push(i);
+    withMarkers += plain[i];
     starts.push(i);
     projection += plain[i];
     if (plain[i] === "\n") while (plain[i + 1] === "\n") i++;
   }
   starts.push(plain.length);
+  markerStarts.push(plain.length);
   function find(quote: string, reported?: number | null) {
     const normalized = quote.replace(/\n+/g, "\n");
+    if (markerAt.size) {
+      const match = locate(withMarkers, normalized.replace(/([•◦▪☐☑]|\d+\.)\t/g, "$1 "), reported);
+      if (match >= 0) return { start: markerStarts[match], end: markerStarts[match + normalized.length] };
+    }
     const projected = locate(projection, normalized, reported);
     if (projected >= 0) return { start: starts[projected], end: starts[projected + normalized.length] };
     const exact = locate(plain, quote, reported);

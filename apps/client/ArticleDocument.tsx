@@ -23,7 +23,7 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
   const source = () => bilingual() ? translation()?.targetLang ?? "translation" : "original";
   const document = computed(() => TextView.parseHtml(bilingual() ? translation()!.bilingualHtml : html()));
   const plain = computed(() => TextView.plainText(document()));
-  const resolveSelection = computed(() => selectionResolver(plain()));
+  const resolveSelection = computed(() => selectionResolver(document(), plain()));
   const marked = computed(() => markedDocument(document(), plain(), items(), source()));
 
   async function load() {
