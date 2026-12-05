@@ -48,8 +48,9 @@ async function request<T>(path: string, method = "GET", data?: object, keepalive
     body: data ? JSON.stringify(data) : undefined,
   });
   if (!response.ok) {
-    const result = await response.json().catch(() => null) as {error?: unknown} | null;
-    throw new RequestError(response.status, typeof result?.error === "string" ? result.error : undefined);
+    const result = await response.json().catch(() => null) as {error?: unknown; message?: unknown} | null;
+    const message = typeof result?.error === "string" ? result.error : result?.message;
+    throw new RequestError(response.status, typeof message === "string" ? message : undefined);
   }
   return await response.json() as T;
 }
@@ -80,6 +81,8 @@ export const api = {
   },
   session: () => request<{user?: object} | null>("auth/get-session"),
   login: (email: string, password: string) => request("auth/sign-in/email", "POST", { email, password }),
+  register: (name: string, email: string, password: string) =>
+    request("auth/sign-up/email", "POST", { name, email, password }),
   logout: () => request("auth/sign-out", "POST", {}),
   feeds: async () => (await data<Feed[]>("feeds")).filter(feed => !feed.unsubscribedAt),
   folders: () => data<Folder[]>("folders"),

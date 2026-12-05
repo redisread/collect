@@ -4,8 +4,13 @@ export type ManageTab = "feeds" | "folders" | "opml" | "smart" | "settings";
 
 export interface Route { feed: string; article: string; subscriptions: boolean; starred?: boolean; manage?: ManageTab; query?: string; group?: string; folder?: string; searchFilter?: string }
 
-export function readRoute(address = UrlScheme.url() ?? ""): Route {
-  const params = new URLSearchParams(address.split("#")[1] ?? "");
+export function routeParams(address = UrlScheme.url() ?? "") {
+  const fragment = address.indexOf("#");
+  return new URLSearchParams(fragment < 0 ? "" : address.slice(fragment + 1));
+}
+
+export function readRoute(address?: string): Route {
+  const params = routeParams(address);
   const tab = params.get("manage");
   return { query: params.get("q") || undefined, group: params.get("group") || undefined, folder: params.get("folder") || undefined, searchFilter: params.get("status") || undefined, manage: tab === "feeds" || tab === "folders" || tab === "opml" || tab === "smart" || tab === "settings" ? tab : undefined, starred: params.get("filter") === "starred", feed: params.get("feed") ?? "", article: params.get("article") ?? "", subscriptions: params.get("view") === "feeds" };
 }
