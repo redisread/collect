@@ -1,3 +1,4 @@
+import { compactArticle } from "../../api/src/lib/compact-article";
 import { foreground } from "./appearance";
 import { cleanup, keymap, Scroll, signal, colorScheme, Storage, Text, UrlScheme, View, windowSize } from "nsh";
 import { api, type Article, type CompactArticle, type Feed, type Folder, type SmartGroup, RequestError } from "./api";
@@ -206,8 +207,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       const saved = await api.flag(item, field);
       if (!alive) return;
       if (active()?.id === saved.id) active.set(saved);
-      const { id, feedId, title, isRead, isStarred, isReadLater } = saved;
-      articles.update(rows => rows.map(row => row.id === id ? { id, feedId, title, isRead, isStarred, isReadLater } : row));
+      articles.update(rows => rows.map(row => row.id === saved.id ? compactArticle(saved) : row));
       if (route().starred || route().searchFilter) {
         const ticket = generation;
         const previousIndex = articles().findIndex(row => row.id === saved.id);

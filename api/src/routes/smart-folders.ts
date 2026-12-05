@@ -1,4 +1,5 @@
-import { compactArticle, compactArticleColumns, legacyArticleColumns } from "../lib/article-list";
+import { compactArticle } from "../lib/compact-article";
+import { compactArticleColumns, legacyArticleColumns } from "../lib/article-list";
 import { articleOrder, readArticleOrder } from "../lib/article-order";
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";

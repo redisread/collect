@@ -1,18 +1,25 @@
+import type { CloudflareEnv } from "../types";
+import type { CompactArticle } from "../lib/article-list";
+import type { SmartFolderCondition, SmartFolderRules } from "../db/schema";
 import { Hono } from "hono";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { api } from "../../../apps/client/api";
+import { createRequire } from "node:module";
 import articles from "../routes/articles";
 import smartFolders from "../routes/smart-folders";
 import { createTestD1 } from "./helpers/d1";
 
+// Run the browser HTTP client with Node's TypeScript loader. API CI runs before NSH generates its compiler configuration.
+const { api } = createRequire(import.meta.url)("../../../apps/client/api.ts");
 vi.mock("../lib/auth", () => ({ createAuth: () => ({ api: {
-  getSession: async ({ headers }) => headers.get("cookie") === "session=owner" ? { user: { id: "owner" } } : null,
+  getSession: async ({ headers }: { headers: Headers }) => headers.get("cookie") === "session=owner" ? { user: { id: "owner" } } : null,
 } }) }));
-const app = new Hono().route("/api/articles", articles).route("/api/smart-folders", smartFolders);
+const app = new Hono<{ Bindings: CloudflareEnv }>().route("/api/articles", articles).route("/api/smart-folders", smartFolders);
 const columns = ["id", "feed_id", "title", "is_read", "is_starred", "is_read_later"];
-const keys = ["id", "feedId", "title", "isRead", "isStarred", "isReadLater"];
+const keys = ["id", "feedId", "title", "isRead", "isStarred", "isReadLater"] as const;
 const legacyKeys = [...keys, "url", "summary", "author", "imageUrl", "publishedAt", "createdAt"];
-let db, prepare;
+let db: ReturnType<typeof createTestD1>;
+const spyPrepare = () => vi.spyOn(db.binding, "prepare");
+let prepare: ReturnType<typeof spyPrepare>;
 const body = "needle ΑΘΗΝΑ ".repeat(1000);
 beforeEach(() => {
   db = createTestD1();
@@ -25,25 +32,25 @@ beforeEach(() => {
   insert.run('b','owner','f','Äpfel','https://f/b','2026-01-02',null,'needle %_',null,null);
   insert.run('c','owner','f','Needle','https://f/c',null,null,'','',0);
   insert.run('foreign','other','x','Needle ÄPFEL','https://x/a','2026-01-03',body,'needle %_','İpek',1);
-  prepare = vi.spyOn(db.binding, 'prepare');
+  prepare = spyPrepare();
 });
 afterEach(() => { vi.unstubAllGlobals(); db.close(); });
 
-function request(path, signedIn = true) {
-  return app.request('/api/' + path, { headers: signedIn ? { cookie: 'session=owner' } : {} }, { DB: db.binding });
+function request(path: string, signedIn = true) {
+  return app.request('/api/' + path, { headers: signedIn ? { cookie: 'session=owner' } : {} }, { DB: db.binding } as CloudflareEnv);
 }
-async function page(path) {
+async function page(path: string) {
   const response = await request(path);
   expect(response.status).toBe(200);
-  return (await response.json()).data;
+  return (await response.json() as {data: {articles: CompactArticle[]; total: number; folder?: {id:string; name:string}}}).data;
 }
-function expectProjection(extra = []) {
+function expectProjection(extra: string[] = []) {
   const selects = prepare.mock.calls.map(([sql]) => /^select (.*?) from "articles" where /i.exec(sql)?.[1])
-    .filter(fields => fields && fields !== 'count(*)');
+    .filter((fields): fields is string => !!fields && fields !== 'count(*)');
   expect(selects).toHaveLength(1);
   expect(selects[0].split(', ').sort()).toEqual([...columns, ...extra].map(name => `"${name}"`).sort());
 }
-async function comparePage(path, expectedIds, legacyFields, extraColumns = []) {
+async function comparePage(path: string, expectedIds: string[], legacyFields: string[], extraColumns: string[] = []) {
   const legacy = await page(path);
   prepare.mockClear();
   const compact = await page(path + '&view=compact');
@@ -69,7 +76,7 @@ it('projects normal pages, preserves null flags, filters and saved or explicit o
 
 it('keeps search ranking within each date-ordered page and preserves literal substring matching', async () => {
   const fields = [...legacyKeys, 'content', 'highlightedTitle', 'highlightedSummary', 'matchScore'];
-  const compare = (query, ids) => comparePage('articles/search?' + query, ids, fields, ['summary','content']);
+  const compare = (query: string, ids: string[]) => comparePage('articles/search?' + query, ids, fields, ['summary','content']);
   await compare('q=needle&pageSize=2', ['a','b']);
   await compare('q=needle&pageSize=2&page=2', ['c']);
   await compare('q=%25_', ['b']);
@@ -79,8 +86,8 @@ it('keeps search ranking within each date-ordered page and preserves literal sub
   expect(legacy.articles[0]).toMatchObject({ id:'a', content:body, highlightedTitle:'<mark>Needle</mark> ÄPFEL', matchScore:23 });
 });
 
-const rule = (field, operator, value) => ({ field, operator, value });
-it.each([
+const rule = (field: SmartFolderCondition["field"], operator: SmartFolderCondition["operator"], value: string) => ({ field, operator, value });
+it.each<[SmartFolderRules['operator'], SmartFolderCondition[], string[], string[]]>([
   ['OR', [], ['b','a','c'], []],
   ['AND', [rule('title','endsWith','äpfel'), rule('feedId','equals','F')], ['b','a'], []],
   ['OR', [rule('author','startsWith','i̇'), rule('summary','endsWith','%_')], ['b','a'], ['author','summary']],
@@ -103,13 +110,24 @@ it('keeps all compact endpoints authenticated and foreign folders and details in
   expect((await request('articles/foreign')).status).toBe(404);
 });
 
-it.each([{ feed:'f' }, { query:'needle' }, { group:'g' }])('opens the first Web list detail and updates its flags for %j', async scope => {
-  vi.stubGlobal('fetch', (url, init) => {
+it.each([
+  { scope: { feed: 'f' }, path: '/api/articles', params: { feedId: 'f' }, firstId: 'b' },
+  { scope: { query: 'needle' }, path: '/api/articles/search', params: { q: 'needle' }, firstId: 'a' },
+  { scope: { group: 'g' }, path: '/api/smart-folders/g/articles', params: {}, firstId: 'b' },
+])('opens the first Web detail and updates flags for $path', async ({ scope, path, params, firstId }) => {
+  const send = vi.fn((url: string, init: RequestInit & {credentials: string}) => {
     expect(init.credentials).toBe('same-origin');
-    return app.request(url, { ...init, headers: { ...init.headers, cookie: 'session=owner' } }, { DB: db.binding });
+    const headers = new Headers(init.headers);
+    headers.set('cookie', 'session=owner');
+    return app.request(url, { ...init, headers }, { DB: db.binding } as CloudflareEnv);
   });
+  vi.stubGlobal('fetch', send);
   const list = await api.list({ feed:'', article:'', subscriptions:false, ...scope }, 1);
+  const requested = new URL(send.mock.calls[0][0], 'https://test');
+  expect(requested.pathname).toBe(path);
+  expect(Object.fromEntries(requested.searchParams)).toEqual({ page:'1', view:'compact', ...params });
   const first = list.articles[0];
+  expect(first.id).toBe(firstId);
   expect(Object.keys(first).sort()).toEqual([...keys].sort());
   expect(first.isRead).toBe(false);
   const detail = await api.detail(first.id);

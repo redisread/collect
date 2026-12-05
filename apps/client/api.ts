@@ -40,8 +40,11 @@ export interface Feed {
 }
 
 export class RequestError extends Error {
-  constructor(readonly status: number, message = "请求失败") {
+  readonly status: number;
+
+  constructor(status: number, message = "请求失败") {
     super(message);
+    this.status = status;
   }
 }
 
