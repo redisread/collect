@@ -2,7 +2,7 @@ import { cleanup, computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Input, TextView, type TextViewSelectionEvent } from "nsh/base";
 import { Action } from "./Action";
 import { api, type Annotation, type Article, type TextAnchor } from "./api";
-import { anchorOf, escapedHtml, selectionRange, markedDocument } from "./marks";
+import { anchorOf, escapedHtml, selectionResolver, markedDocument } from "./marks";
 
 export function ArticleDocument(props: { article: Article; renderBody: (body: JSX.Element) => JSX.Element }) {
   const items = signal<Annotation[]>([]);
@@ -23,6 +23,7 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
   const source = () => bilingual() ? translation()?.targetLang ?? "translation" : "original";
   const document = computed(() => TextView.parseHtml(bilingual() ? translation()!.bilingualHtml : html()));
   const plain = computed(() => TextView.plainText(document()));
+  const resolveSelection = computed(() => selectionResolver(plain()));
   const marked = computed(() => markedDocument(document(), plain(), items(), source()));
 
   async function load() {
@@ -37,7 +38,7 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
   function selected(event: TextViewSelectionEvent) {
     if (compose()) return;
     if (!event.text.trim()) { selection.set(null); return; }
-    const range = selectionRange(plain(), event.text, event.start);
+    const range = resolveSelection()(event.text, event.start);
     if (!range) { selection.set(null); message.set("无法定位选区，请重新选择"); return; }
     const prefix = "nsh:" + source() + ":";
     selection.set({ start: prefix + range.start, end: prefix + range.end, text: plain().slice(range.start, range.end) });

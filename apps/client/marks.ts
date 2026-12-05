@@ -18,7 +18,7 @@ export function locate(text: string, quote: string, offset?: number | null) {
 }
 
 // Copy joins visible paragraphs with a newline, whereas plainText joins them with a blank line.
-export function selectionRange(plain: string, copied: string, reported?: number | null) {
+export function selectionResolver(plain: string) {
   let projection = "";
   const starts: number[] = [];
   for (let i = 0; i < plain.length; i++) {
@@ -27,11 +27,20 @@ export function selectionRange(plain: string, copied: string, reported?: number 
     if (plain[i] === "\n") while (plain[i + 1] === "\n") i++;
   }
   starts.push(plain.length);
-  const quote = copied.replace(/\n+/g, "\n");
-  const projected = locate(projection, quote, reported);
-  if (projected >= 0) return { start: starts[projected], end: starts[projected + quote.length] };
-  const exact = locate(plain, copied, reported);
-  return exact < 0 ? null : { start: exact, end: exact + copied.length };
+  function find(quote: string, reported?: number | null) {
+    const normalized = quote.replace(/\n+/g, "\n");
+    const projected = locate(projection, normalized, reported);
+    if (projected >= 0) return { start: starts[projected], end: starts[projected + normalized.length] };
+    const exact = locate(plain, quote, reported);
+    return exact < 0 ? null : { start: exact, end: exact + quote.length };
+  }
+  return (copied: string, reported?: number | null) => {
+    const exact = find(copied, reported);
+    if (exact) return exact;
+    // List markers are separate selectable cells in the renderer, absent in plainText.
+    const unmarked = copied.replace(/^(?:[•◦▪☐☑]|\d+\.)[ \t]/gm, "");
+    return unmarked === copied ? null : find(unmarked, reported);
+  };
 }
 
 export function markedDocument(doc: TextViewDocument, plain: string, annotations: Annotation[], source: string): TextViewDocument {
