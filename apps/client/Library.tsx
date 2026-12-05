@@ -61,9 +61,12 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   function listTitle() {
     const r = route();
     if (r.query) return "搜索：" + r.query;
+    const link = links().find(item => item.key === currentScope());
+    if (link) return link.label;
+    if (r.group) return "智能分组";
     if (r.feed) return feeds().find(f => f.id === r.feed)?.title ?? "订阅";
     if (r.folder) return folders().find(f => f.id === r.folder)?.name ?? "文件夹";
-    return links().find(link => link.key === currentScope())?.label ?? (r.group ? "智能分组" : "未读");
+    return "未读";
   }
   const directoryRefs = new Map<string, ViewRef>();
   const directoryOrder = computed(() => [...links().map(link => link.key), ...sections().flatMap(folder => [

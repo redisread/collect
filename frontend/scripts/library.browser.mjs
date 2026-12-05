@@ -23,7 +23,7 @@ after(() => browser?.close());
 async function library(t, width = 1557) {
   const mobile = width < 900;
   const context = await browser.newContext({ viewport: { width, height: mobile ? (width === 320 ? 700 : 844) : 841 }, locale: 'zh-CN',
-    deviceScaleFactor: mobile ? 1 : 2, isMobile: mobile, hasTouch: mobile, serviceWorkers: 'block' });
+    deviceScaleFactor: mobile ? 1 : 2, isMobile: mobile, hasTouch: mobile, serviceWorkers: screenshotDir ? 'allow' : 'block' });
   t.after(() => context.close());
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
@@ -37,6 +37,10 @@ async function library(t, width = 1557) {
   await page.goto(origin);
   const button = name => page.getByRole('button', { name, exact: true });
   await button(second).waitFor();
+  if (screenshotDir) {
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller, undefined, { timeout: 6000 });
+    assert.equal(await page.locator('#collect-pwa-status').textContent(), '');
+  }
   return { page, button, calls };
 }
 
@@ -73,20 +77,20 @@ regression('desktop index expands into the available space and opens a three-col
 
 regression('folder disclosure is independent of filtering and survives reader and history navigation', async t => {
   const { page, button, calls } = await library(t);
-  const a = button(`${city}文件夹`), b = button(`${design}文件夹`);
+  const cityFolder = button(`${city}文件夹`), designFolder = button(`${design}文件夹`);
   await button(designFeed).waitFor();
-  const start = [...calls], url = page.url(), y = (await b.boundingBox()).y;
-  await a.click();
+  const start = [...calls], url = page.url(), y = (await designFolder.boundingBox()).y;
+  await cityFolder.click();
   await button(cityFeed).waitFor({ state: 'hidden' });
-  assert.ok((await b.boundingBox()).y < y - 40, 'collapsed feeds release vertical space');
-  assert.equal(await a.getAttribute('aria-expanded'), 'false');
-  assert.equal(await b.getAttribute('aria-expanded'), 'true');
-  await b.press('Enter');
+  assert.ok((await designFolder.boundingBox()).y < y - 40, 'collapsed feeds release vertical space');
+  assert.equal(await cityFolder.getAttribute('aria-expanded'), 'false');
+  assert.equal(await designFolder.getAttribute('aria-expanded'), 'true');
+  await designFolder.press('Enter');
   await button(designFeed).waitFor({ state: 'hidden' });
-  await a.press('Space');
+  await cityFolder.press('Space');
   await button(cityFeed).waitFor();
-  assert.equal(await a.getAttribute('aria-expanded'), 'true');
-  assert.equal(await b.getAttribute('aria-expanded'), 'false');
+  assert.equal(await cityFolder.getAttribute('aria-expanded'), 'true');
+  assert.equal(await designFolder.getAttribute('aria-expanded'), 'false');
   assert.deepEqual(calls, start);
   assert.equal(page.url(), url);
   await button(`查看文件夹：${city}`).click();
@@ -101,12 +105,12 @@ regression('folder disclosure is independent of filtering and survives reader an
   await page.goBack();
   await button(`${title}，当前文章`).waitFor();
   await button('返回列表').click();
-  assert.equal(await b.getAttribute('aria-expanded'), 'false');
+  assert.equal(await designFolder.getAttribute('aria-expanded'), 'false');
   await button(cityFeed).click();
   await page.waitForURL('**/#feed=f0-0');
   await button(title).waitFor();
   await button(second).waitFor({ state: 'hidden' });
-  assert.equal(await b.getAttribute('aria-expanded'), 'false');
+  assert.equal(await designFolder.getAttribute('aria-expanded'), 'false');
 });
 
 regression('bookmark survives reload, search narrows the list, browser Back restores it', async t => {
