@@ -171,12 +171,13 @@ final class ReaderService {
                 // The server deletes unstarred articles as part of unsubscribe.
                 for (String id : library.pending()) {
                     try {
-                        JSONObject row = sendFavorite(library, id, token);
-                        if (row.optBoolean("conflict")) throw new Failure("收藏状态已在其他设备修改，请核对后再退订");
+                        sendFavorite(library, id, token);
                     } catch (IOException unavailable) {
                         throw new Failure("尚有收藏未同步，请联网后再退订");
                     }
                 }
+                if (library.acknowledgeFavoriteConflicts(body.getJSONArray("ids")))
+                    throw new Failure("收藏状态已在其他设备修改，请核对后再次确认退订");
                 library.trackUnsubscribe(body.getJSONArray("ids"));
                 path = "/api/feeds/batch/unsubscribe";
                 break;
@@ -218,8 +219,9 @@ final class ReaderService {
             // A dropped response may mean the first write already succeeded.
             row = failure.current;
             boolean conflict = row.getBoolean("isStarred") != intent.getBoolean("value");
+            row.put("conflict", conflict);
             library.reconcile(id, row, true);
-            return row.put("conflict", conflict);
+            return row;
         }
         library.reconcile(id, row, true);
         return row;
