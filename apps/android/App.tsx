@@ -1,5 +1,6 @@
-import { host, mount, signal, Scroll, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { cleanup, host, mount, signal, Scroll, Text, View } from "nsh";
+import { BackHandler } from "nsh/mobile";
+import { Input, TextView } from "nsh/base";
 import { ArticleRow } from "../client/ArticleRow";
 import { Action } from "../client/Action";
 import { foreground, inputColors } from "../client/appearance";
@@ -21,6 +22,12 @@ function App() {
   const rows = signal<Row[]>([]);
   const current = signal<Row | null>(null);
   const next = signal<string | null>(null);
+
+  cleanup(BackHandler.on("press", () => {
+    if (!current()) return false;
+    if (!busy()) current.set(null);
+    return true;
+  }));
 
   function reset() {
     signedIn.set(false);
@@ -94,7 +101,7 @@ function App() {
         <Action label={current()?.isStarred ? "取消收藏" : "收藏"} onPress={() => void run(() => change(current()!, "isStarred"))}/>
       </View>
       <Scroll style={{flex: 1}}><Text style={{fontSize: 26, fontWeight: "bold", color: foreground()}}>{current()?.title}</Text>
-        <Text style={{fontSize: 18, color: foreground()}}>{current()?.contentText}</Text></Scroll>
+        <TextView selectable onLinkPress={({url}) => void run(async () => { await host.call("openLink", {url}); })} styles={{root: {color: foreground()}}} document={TextView.parseHtml(current()?.content || "")}/></Scroll>
     </If>
   </View>;
 }

@@ -2,7 +2,6 @@ package com.jiahongw.collect;
 
 import android.content.Context;
 import android.net.Uri;
-import android.text.Html;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -42,10 +41,9 @@ final class ReaderService {
         if (id.isEmpty() || id.equals(".") || id.equals("..")) throw new Failure("无效的文章");
         path += "/" + Uri.encode(id);
         if (action.equals("article")) {
-            JSONObject item = request("GET", path, token, null).getJSONObject("data");
-            item.put("contentText", Html.fromHtml(item.optString("content"), Html.FROM_HTML_MODE_COMPACT).toString());
-            return item;
+            return request("GET", path, token, null).getJSONObject("data");
         }
+        if (!action.equals("change")) throw new Failure("未知操作");
         String field = args.getString("field");
         if (!field.equals("isStarred") && !field.equals("isRead")) throw new Failure("无效的操作");
         JSONObject change = new JSONObject().put("field", field).put("value", args.getBoolean("value"))

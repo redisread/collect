@@ -1,6 +1,9 @@
 package com.jiahongw.collect;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import com.longbridge.nsh.NshView;
 import java.util.Map;
@@ -33,6 +36,21 @@ public final class MainActivity extends Activity {
                 }
             }));
         }
+        reader.handle("openLink", (input, reply) -> {
+            Object value = input instanceof Map ? ((Map<?, ?>) input).get("url") : null;
+            Uri link = value instanceof String ? Uri.parse((String) value) : Uri.EMPTY;
+            if (!("https".equalsIgnoreCase(link.getScheme()) || "http".equalsIgnoreCase(link.getScheme()))
+                    || link.getHost() == null) {
+                reply.reject("无效的网页地址");
+                return;
+            }
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, link).addCategory(Intent.CATEGORY_BROWSABLE));
+                reply.resolve(null);
+            } catch (ActivityNotFoundException unavailable) {
+                reply.reject("找不到可打开网页的浏览器");
+            }
+        });
         setContentView(reader);
         reader.loadAssetBundle("nsh");
     }
