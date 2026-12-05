@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 
-const client = new URL("../dist/client/", import.meta.url);
+import { pathToFileURL } from "node:url";
+import { resolve, sep } from "node:path";
+
+const client = process.argv[2] ? pathToFileURL(resolve(process.argv[2]) + sep) : new URL("../dist/client/", import.meta.url);
 const hash = createHash("sha256");
 async function fingerprint(directory) {
   const entries = await readdir(directory, { withFileTypes: true });

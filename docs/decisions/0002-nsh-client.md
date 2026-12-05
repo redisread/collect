@@ -10,7 +10,7 @@
 
 ```sh
 output=$(mktemp -d)
-(cd apps/client && nsh package --target web --out "$output")
+scripts/package-nsh-web.sh "$output"
 bash scripts/preview-nsh-web.sh "$output/Collect"
 ```
 
