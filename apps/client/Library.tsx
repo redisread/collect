@@ -104,7 +104,8 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     const old = route();
     if (old.query === target.query && old.group === target.group && old.folder === target.folder && old.searchFilter === target.searchFilter && !!old.starred === !!target.starred && old.feed === target.feed && old.article === target.article && old.subscriptions === target.subscriptions) return;
     writeRoute(target, replace);
-    void show(target);
+    const returningToUnread = !!old.article && !target.article && target.searchFilter === "unread";
+    void show(target, returningToUnread);
   }
 
   function list(feed?: string, starred = false) {
@@ -135,7 +136,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       const saved = await api.star(item);
       if (active()?.id === saved.id) active.set(saved);
       articles.update(rows => rows.map(row => row.id === saved.id ? saved : row));
-      if (route().starred) await show(route(), true);
+      if (route().starred || route().searchFilter === "starred") await show(route(), true);
     } catch (cause) { failed(cause, "收藏状态保存失败"); }
     finally { savingStar = false; }
   }

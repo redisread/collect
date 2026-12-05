@@ -207,7 +207,7 @@ smartFoldersRoute.get("/:id/articles", async (c) => {
       })
       .from(articles)
       .where(inArray(articles.feedId, userFeeds))
-      .orderBy(desc(articles.publishedAt));
+      .orderBy(desc(articles.publishedAt), desc(articles.id));
 
     // 实时过滤匹配规则的文章
     const matchedArticles = articleList.filter((article) => matchSmartFolder(article as Article, rules));

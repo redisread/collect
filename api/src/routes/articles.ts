@@ -4,7 +4,7 @@ import { articleExpiry } from "../lib/article-retention";
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
-import { eq, and, desc, asc, sql, inArray, like, or, isNull } from "drizzle-orm";
+import { eq, and, desc, asc, sql, inArray, or, isNull } from "drizzle-orm";
 import { getDb, type DB } from "../db";
 import { articles, feeds, readingStats } from "../db/schema";
 import type { Article } from "../db/schema";
@@ -495,7 +495,7 @@ articlesRoute.get("/search", async (c) => {
     }
 
     const db = getDb(c.env.DB);
-    const searchKeyword = `%${query.trim()}%`;
+    const searchKeyword = query.trim();
 
     const scope = [eq(feeds.userId, userId)];
     if (feedId) scope.push(eq(feeds.id, feedId));
@@ -504,9 +504,9 @@ articlesRoute.get("/search", async (c) => {
     const conditions = [
       inArray(articles.feedId, userFeeds),
       or(
-        like(articles.title, searchKeyword),
-        like(articles.content, searchKeyword),
-        like(articles.summary, searchKeyword)
+        sql`instr(lower(${articles.title}), lower(${searchKeyword})) > 0`,
+        sql`instr(lower(${articles.content}), lower(${searchKeyword})) > 0`,
+        sql`instr(lower(${articles.summary}), lower(${searchKeyword})) > 0`
       ),
     ];
 
@@ -539,7 +539,7 @@ articlesRoute.get("/search", async (c) => {
         })
         .from(articles)
         .where(where)
-        .orderBy(desc(articles.publishedAt))
+        .orderBy(desc(articles.publishedAt), desc(articles.id))
         .limit(pageSize)
         .offset(offset),
       db.select({ count: sql<number>`count(*)` }).from(articles).where(where),

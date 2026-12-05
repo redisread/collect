@@ -90,4 +90,6 @@ it('routes search to the collection and restricts matches to the current account
   expect(await search("")).toEqual(["a", "outside"]);
   expect(await search("&folderId=folder")).toEqual(["a"]);
   expect(await search("&feedId=x")).toEqual([]);
+  const percent = await app.request("/articles/search?q=%25", {}, env);
+  expect((await percent.json() as { data: { total: number } }).data.total).toBe(0);
 });
