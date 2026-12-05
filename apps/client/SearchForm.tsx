@@ -1,7 +1,7 @@
 import { foreground, inputColors } from "./appearance";
 import { Choice } from "./Choice";
 import { Input } from "nsh/base";
-import { signal, Text, View } from "nsh";
+import { cleanup, keymap, signal, Text, View } from "nsh";
 import type { Feed, Folder } from "./api";
 import type { Route } from "./navigation";
 import { Action } from "./Action";
@@ -11,6 +11,7 @@ export function SearchForm(props: { route: Route; feeds: Feed[]; folders: Folder
   const scope = signal(props.route.feed ? "feed:" + props.route.feed : props.route.folder ? "folder:" + props.route.folder : "all");
   const status = signal(props.route.searchFilter ?? (props.route.starred ? "starred" : "all"));
   const error = signal("");
+  cleanup(keymap.bind("escape", props.onCancel, { when: "always" }));
   function submit() {
     if (!query().trim()) { error.set("请输入关键词"); return; }
     props.onSearch({ feed: scope().startsWith("feed:") ? scope().slice(5) : "", folder: scope().startsWith("folder:") ? scope().slice(7) : undefined,

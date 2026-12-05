@@ -1,4 +1,4 @@
-import { foreground } from "./appearance";
+import { foreground, keyboardFocusRing } from "./appearance";
 import { PanResponder, Text, View, colorScheme, type ViewRef } from "nsh";
 import type { Article } from "./api";
 
@@ -32,6 +32,7 @@ export function ArticleRow(props: {
       {...pan.panHandlers}
       ref={props.onRef}
       role="button"
+      focusVisibleStyle={keyboardFocusRing()}
       accessibilityLabel={props.selected ? title() + "，当前文章" : title()}
       onPress={() => {
         if (!dragged) props.onOpen();

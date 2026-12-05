@@ -17,6 +17,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   const searching = signal(false);
   const menu = signal(false);
   const readerTools = signal(false);
+  let searchTrigger: ViewRef | undefined;
   let menuTrigger: ViewRef | undefined;
   let toolsTrigger: ViewRef | undefined;
   let returnFocus = "";
@@ -316,9 +317,19 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     ["shift+/",()=>help.set(!help())],
     ["1",()=>column(1)], ["2",()=>column(2)], ["3",()=>column(3)],
   ] as const) cleanup(keymap.bind(key, () => { if (!searching()) void action(); }));
-  cleanup(keymap.bind("/", () => searching.set(true)));
+  function openSearch() {
+    menu.set(false);
+    searching.set(true);
+  }
+  function closeSearch() {
+    searching.set(false);
+    if (wide() || !route().article) searchTrigger?.focus();
+    else detailFocus?.focus();
+  }
+  cleanup(keymap.bind("/", openSearch));
   cleanup(keymap.bind("escape", () => {
-    if (menu()) {
+    if (searching()) closeSearch();
+    else if (menu()) {
       menu.set(false);
       if (wide() || !route().article) menuTrigger?.focus();
       else detailFocus?.focus();
@@ -326,7 +337,6 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       readerTools.set(false);
       toolsTrigger?.focus();
     } else if (help()) help.set(false);
-    else if (searching()) searching.set(false);
     else list();
   }));
   cleanup(() => { alive = false; generation++; });
@@ -335,7 +345,8 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   return <View style={{ flex: 1, gap: 8 }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       <If when={wide() || !route().article}>
-      <Action label="搜索文章" onPress={() => searching.set(!searching())} />
+      <Action label="搜索文章" expanded={searching()} onRef={ref => { searchTrigger = ref; }}
+        onPress={() => searching() ? closeSearch() : openSearch()} />
       <If when={!wide() && !route().subscriptions && !route().article}>
         <Action label="选择订阅" onPress={() => go({ ...route(), article: "", subscriptions: true })} />
       </If>
@@ -355,7 +366,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     <If when={help()}><Text style={{ color: foreground() }}>J / K 上下篇，^ / $ 第一篇或末篇，gg / G 正文顶部或底部，M 已读，S 收藏，L 稍后读，O 原文，E 提取，T 翻译，V 切换原文、译文和双语，R 刷新，/ 搜索，1 / 2 / 3 切换栏，Esc 返回，? 帮助。</Text></If>
     <If when={searching()}><SearchForm route={route()} feeds={feeds()} folders={folders()} onSearch={next => {
       searching.set(false); go(next);
-    }} onCancel={() => searching.set(false)} /></If>
+    }} onCancel={closeSearch} /></If>
     <If when={!!error()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">{error()}</Text></If>
     <View style={{ flex: 1, flexDirection: "row", gap: 10 }}>
       <If when={wide() || route().subscriptions}>
