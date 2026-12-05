@@ -7,7 +7,7 @@ import { routeParams } from "./navigation";
 
 // The email grammar used by HTML email inputs, including single-label domains.
 const emailAddress = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
-const field = () => ({ height: 48, paddingHorizontal: 12, ...inputColors(), borderRadius: 8 });
+const field = () => ({ height: 48, fontSize: 16, paddingHorizontal: 12, ...inputColors(), borderRadius: 8 });
 
 export function AccountForm(props: { initialEmail: string; onSignedIn: (email: string) => void; clearSessionError: () => void }) {
   const registering = signal(routeParams().get("auth") === "register");

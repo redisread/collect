@@ -209,9 +209,11 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
         const result = await api.list(route(), 1);
         if (ticket === generation) {
           const filter = route().starred ? "starred" : route().searchFilter;
-          if (active()?.id === saved.id && previousIndex >= 0 &&
-            ((filter === "starred" && !saved.isStarred) || (filter === "read_later" && !saved.isReadLater))) {
-            removedIndex.set(previousIndex);
+          if (active()?.id === saved.id) {
+            const removed = (filter === "starred" && !saved.isStarred) ||
+              (filter === "read_later" && !saved.isReadLater);
+            if (!removed) removedIndex.set(null);
+            else if (previousIndex >= 0) removedIndex.set(previousIndex);
           }
           articles.set(result.articles);
           total.set(result.total);
