@@ -142,18 +142,18 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
 
   cleanup(keymap.bind("t", () => toggleTranslation()));
   cleanup(keymap.bind("v", () => switchView(view() === "original" ? "translated" : view() === "translated" ? "both" : "original")));
-  return <View style={{ gap: 6, flex: 1 }}>
-    <If when={props.showTools !== false}><View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+  function tools() { return <View style={{gap:6}}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       <Action label={translating() ? "正在翻译 " + progress() : view() !== "original" ? "查看原文" : progress() && !translation() ? "继续翻译" : "双语阅读"} onPress={()=>toggleTranslation()} />
       <If when={translating() && !!progress()}><Action label={pausing() ? "正在保存已开始的段落…" : "暂停翻译"} onPress={() => { pausing.set(true); controller?.abort(); }} /></If>
       <If when={!!fallback() && !translating()}><Action label="通过浏览器重试" onPress={()=>toggleTranslation(true)} /></If>
       <If when={summaryAllowed() && !translating()}><Action label="仅翻译摘要" onPress={()=>toggleTranslation(false,true)} /></If>
       <If when={!!translation()}><Action label="只看译文" onPress={()=>switchView("translated")} /><Action label="双语对照" onPress={()=>switchView("both")} /></If>
       <Action label={(panel() ? "收起标注" : "标注") + "（" + items().length + "）"} onPress={() => panel.set(!panel())} />
-    </View></If>
-    <If when={listError() && props.showTools !== false}><Action label="重新加载标注" onPress={load} /></If>
+    </View>
+    <If when={listError()}><Action label="重新加载标注" onPress={load} /></If>
     <If when={!!message()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">{message()}</Text></If>
-    <If when={panel() && props.showTools !== false}>
+    <If when={panel()}>
       <Scroll style={{ maxHeight: 160 }}><View style={{ gap: 6 }}>
       <If when={!items().length && !busy() && !listError()}><Text style={{ color: foreground() }}>暂无标注</Text></If>
       <Each of={items()} key={item => item.id}>{item => <View style={{ gap: 4 }}>
@@ -163,7 +163,16 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
       </View>}</Each>
       </View></Scroll>
     </If>
-    {props.renderBody(<TextView styles={{root:{color:foreground()}}} document={marked()} selectable onSelectionChange={selected} />)}
+  </View>; }
+  function body() {
+    return props.renderBody(<TextView styles={{root:{color:foreground()}}} document={marked()} selectable onSelectionChange={selected} />);
+  }
+  return <View style={{ gap: 6, flex: 1 }}>
+    <If when={props.showTools === undefined}>{tools()}</If>
+    <If when={props.showTools === true} else={body()}>
+      <Scroll style={{flex:1}}>{tools()}</Scroll>
+    </If>
+
     <If when={!!selection()}>
       <View style={{ position: "absolute", bottom: 4, left: 4, right: 4, padding: 10, gap: 4, backgroundColor: colorScheme() === "dark" ? "#272d29" : "#ffffff", borderRadius: 8 }}>
       <Text style={{ color: foreground(), numberOfLines: 2 }}>选中：{selection()?.text}</Text>

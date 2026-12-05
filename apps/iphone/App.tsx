@@ -303,12 +303,13 @@ function App() {
         </Scroll>
       </If>
       <Each
-        of={selected() ? [selected()!] : []}
-        key={(a) => a.id + ":" + documentVersion()}
+        of={selected() ? [{ ...selected()!, revision: documentVersion() }] : []}
+        key={(a) => a.id + ":" + a.revision}
       >
         {(a) => (
           <Reader
             article={a()}
+            compactToolbar
             immediateProgress
             renderDocument={(renderBody) => (
               <ArticleDocument

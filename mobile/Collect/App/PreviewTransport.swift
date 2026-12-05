@@ -127,11 +127,16 @@
         data = folders[index]
       } else if path.hasPrefix("/api/annotations/article/") {
         data = [[String: Any]]()
+      } else if path.hasPrefix("/api/articles/"), path.hasSuffix("/extract"),
+        let id = path.split(separator: "/").dropLast().last,
+        let index = articles.firstIndex(where: { $0["id"] as? String == String(id) }) {
+        articles[index]["content"] = "<p>Extracted fixture body</p>"
+        articles[index]["isExtracted"] = true
+        data = ["content": articles[index]["content"]!]
       } else if path == "/api/translate" {
-        data = [
-          "translatedHtml": "<p>这是翻译后的测试正文。</p>",
-          "bilingualHtml": "<p>这是一篇本地测试文章。</p><p>这是翻译后的测试正文。</p>",
-        ]
+        let html = fields?["content"] as? String ?? ""
+        let translated = html.contains("Extracted fixture body") ? "<p>新提取正文的译文</p>" : "<p>这是翻译后的测试正文。</p>"
+        data = ["translatedHtml": translated, "bilingualHtml": html + translated]
       } else if path == "/api/settings" {
         data = ["articleRetentionDays": 30, "translationTargetLanguage": "zh-CN"]
       } else if path == "/api/native/articles" {

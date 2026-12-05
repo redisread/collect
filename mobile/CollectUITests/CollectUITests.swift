@@ -11,7 +11,30 @@ final class CollectUITests: XCTestCase {
 
   @MainActor private func tap(_ name: String, in app: XCUIApplication) {
     let button = app.buttons[name]
-    XCTAssertTrue(button.waitForExistence(timeout: 8), name)
+    let toolbar = app.scrollViews["reader-toolbar"]
+    let inToolbar = toolbar.exists && ["提取正文", "打开原文", "标为未读", "标为已读", "返回列表"].contains(name)
+    if inToolbar {
+      if !button.exists || !button.isHittable {
+        toolbar.swipeDown()
+        for _ in 0..<4 where !button.exists || !button.isHittable { toolbar.swipeUp() }
+      }
+    }
+    guard button.waitForExistence(timeout: 8) else {
+      XCTFail("Missing button: " + name + "\n" + app.debugDescription)
+      return
+    }
+    // NSH can expose a visible virtual control without an XCTest hit point.
+    // Exercise the actual touchscreen path using its reported screen bounds.
+    let center = CGPoint(x: button.frame.midX, y: button.frame.midY)
+    if !button.isHittable, !button.frame.isEmpty, app.frame.contains(button.frame),
+      !inToolbar || toolbar.frame.contains(center)
+    {
+      let origin = app.coordinate(withNormalizedOffset: .zero)
+      origin.withOffset(
+        CGVector(dx: button.frame.midX - app.frame.minX, dy: button.frame.midY - app.frame.minY)
+      ).tap()
+      return
+    }
     for _ in 0..<5 where !button.isHittable {
       let scroll = app.scrollViews.firstMatch
       if !scroll.exists { break }
@@ -156,7 +179,7 @@ final class CollectUITests: XCTestCase {
     tap("给阅读留一点时间", in: app)
     tap("更多阅读操作", in: app)
     XCTAssertTrue(app.buttons["分享"].isHittable)
-    XCTAssertTrue(app.buttons["打开原文"].isHittable)
+    XCTAssertTrue(app.buttons["打开原文"].exists)
     tap("双语阅读", in: app)
     tap("只看译文", in: app)
     tap("双语对照", in: app)
@@ -170,6 +193,17 @@ final class CollectUITests: XCTestCase {
     let cleared = XCTNSPredicateExpectation(
       predicate: NSPredicate(format: "exists == false"), object: app.buttons["只看译文"])
     XCTAssertEqual(XCTWaiter.wait(for: [cleared], timeout: 5), .completed)
+    tap("双语阅读", in: app)
+    tap("只看译文", in: app)
+    tap("收起阅读操作", in: app)
+    let freshTranslation = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label CONTAINS %@", "新提取正文的译文")
+    ).firstMatch
+    XCTAssertTrue(freshTranslation.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertFalse(
+      app.descendants(matching: .any).matching(
+        NSPredicate(format: "label CONTAINS %@", "Extracted fixture body")
+      ).firstMatch.exists)
     tap("标为未读", in: app)
     XCTAssertTrue(app.buttons["标为已读"].waitForExistence(timeout: 5))
   }
