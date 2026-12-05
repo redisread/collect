@@ -13,6 +13,7 @@
     "cf-typecheck": "wrangler types --check --config wrangler.jsonc ./worker-configuration.d.ts",
     "check:startup": "wrangler check startup --config wrangler.jsonc",
     "test": "vitest run",
+    "test:library": "node --test scripts/library.browser.mjs",
     "lint": "tsc --noEmit",
     "type-check": "tsc --noEmit"
   },
@@ -22,6 +23,7 @@
   "devDependencies": {
     "@types/node": "^20",
     "jsdom": "30",
+    "playwright-core": "1.65.2",
     "typescript": "^5.9.3",
     "vitest": "4.1.11",
     "wrangler": "^4.127.1"

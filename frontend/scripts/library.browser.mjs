@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { chromium } from 'playwright-core';
+import { installFixture, articles, title, second, other, body, city, design, cityFeed, designFeed } from './library.fixture.mjs';
+
+// Start scripts/preview-nsh-web.sh as in docs/decisions/0002-nsh-client.md, then run
+// pnpm --filter frontend test:library. PORT selects the preview; CHROME_BIN selects Chromium.
+// Only assets come from the preview. Every browser context gets its own API fixture.
+const origin = `http://127.0.0.1:${process.env.PORT || 8437}`;
+// Set SCREENSHOT_DIR to capture this same fixture instead of running layout assertions.
+const screenshotDir = process.env.SCREENSHOT_DIR;
+const regression = screenshotDir ? test.skip : test;
+
+let browser;
+before(async () => {
+  browser = await chromium.launch(process.env.CHROME_BIN
+    ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' });
+});
+after(() => browser?.close());
+
+async function library(t, width = 1557) {
+  const mobile = width < 900;
+  const context = await browser.newContext({ viewport: { width, height: mobile ? (width === 320 ? 700 : 844) : 841 }, locale: 'zh-CN',
+    deviceScaleFactor: mobile ? 1 : 2, isMobile: mobile, hasTouch: mobile, serviceWorkers: screenshotDir ? 'allow' : 'block' });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  page.setDefaultTimeout(6000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
+  page.on('response', response => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
+  t.after(() => assert.deepEqual(errors, []));
+
+  const calls = await installFixture(context, origin);
+  await page.goto(origin);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await button(second).waitFor();
+  if (screenshotDir) {
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller, undefined, { timeout: 6000 });
+    assert.equal(await page.locator('#collect-pwa-status').textContent(), '');
+  }
+  return { page, button, calls };
+}
+
+function neverOpened(calls) {
+  assert.deepEqual(calls.filter(call => !call.startsWith('GET ') || /^GET \/api\/articles\/(?!search$)/.test(call)), [],
+    'Browsing the index must not fetch a detail (which marks it read) or write article state');
+}
+
+function between(value, low, high, label) {
+  assert.ok(value >= low && value <= high, `${label}: ${value}px (expected ${low}–${high}px)`);
+}
+
+regression('desktop index expands into the available space and opens a three-column reader on demand', async t => {
+  const { page, button, calls } = await library(t);
+  const rail = await button('全部文章').boundingBox();
+  const index = await button(title).boundingBox();
+  neverOpened(calls);
+  assert.equal(await button('返回列表').count(), 0);
+  between(rail.width, 200, 248, 'sidebar button');
+  between(index.width, 950, 1010, 'index row');
+  assert.ok(rail.x + rail.width <= index.x);
+  await button(title).click();
+  const paragraph = page.getByLabel(body, { exact: true }).first();
+  await paragraph.waitFor();
+  const list = await button(`${title}，当前文章`).boundingBox();
+  const reader = await paragraph.boundingBox();
+  between(list.width, 320, 368, 'open article list');
+  between(reader.width, 700, 790, 'reader text column');
+  assert.ok(rail.x + rail.width <= list.x && list.x + list.width <= reader.x && reader.x + reader.width <= 1558);
+  assert.ok(calls.includes('GET /api/articles/a1'));
+  await button('返回列表').click();
+  assert.equal((await button(title).boundingBox()).width, index.width);
+});
+
+regression('folder disclosure is independent of filtering and survives reader and history navigation', async t => {
+  const { page, button, calls } = await library(t);
+  const cityFolder = button(`${city}文件夹`), designFolder = button(`${design}文件夹`);
+  await button(designFeed).waitFor();
+  const start = [...calls], url = page.url(), y = (await designFolder.boundingBox()).y;
+  await cityFolder.click();
+  await button(cityFeed).waitFor({ state: 'hidden' });
+  assert.ok((await designFolder.boundingBox()).y < y - 40, 'collapsed feeds release vertical space');
+  assert.equal(await cityFolder.getAttribute('aria-expanded'), 'false');
+  assert.equal(await designFolder.getAttribute('aria-expanded'), 'true');
+  await designFolder.press('Enter');
+  await button(designFeed).waitFor({ state: 'hidden' });
+  await cityFolder.press('Space');
+  await button(cityFeed).waitFor();
+  assert.equal(await cityFolder.getAttribute('aria-expanded'), 'true');
+  assert.equal(await designFolder.getAttribute('aria-expanded'), 'false');
+  assert.deepEqual(calls, start);
+  assert.equal(page.url(), url);
+  await button(`查看文件夹：${city}`).click();
+  await page.waitForURL('**/#folder=g0');
+  await button(other).waitFor({ state: 'hidden' });
+  await button(second).waitFor();
+  neverOpened(calls);
+  await button(title).click();
+  await page.getByLabel(body, { exact: true }).first().waitFor();
+  await page.keyboard.press('j');
+  await button(`${second}，当前文章`).waitFor();
+  await page.goBack();
+  await button(`${title}，当前文章`).waitFor();
+  await button('返回列表').click();
+  assert.equal(await designFolder.getAttribute('aria-expanded'), 'false');
+  await button(cityFeed).click();
+  await page.waitForURL('**/#feed=f0-0');
+  await button(title).waitFor();
+  await button(second).waitFor({ state: 'hidden' });
+  assert.equal(await designFolder.getAttribute('aria-expanded'), 'false');
+});
+
+regression('bookmark survives reload, search narrows the list, browser Back restores it', async t => {
+  const { page, button } = await library(t);
+  await button(title).click();
+  await button('收藏').click();
+  await button('取消收藏').waitFor();
+  await page.reload();
+  await button('取消收藏').waitFor();
+  await button('返回列表').click();
+  await button('我的收藏').click();
+  await button(`★ ${title}`).waitFor();
+  await button(second).waitFor({ state: 'hidden' });
+  await button('全部文章').click();
+  await button(second).waitFor();
+  await page.keyboard.press('/');
+  await page.getByRole('textbox').fill('步行地图');
+  await button('查找').click();
+  await page.waitForURL(url => new URLSearchParams(url.hash.slice(1)).get('q') === '步行地图');
+  await button(second).waitFor();
+  await button(`★ ${title}`).waitFor({ state: 'hidden' });
+  await page.goBack();
+  await button(`★ ${title}`).waitFor();
+  await button(other).waitFor();
+});
+
+regression('a second account sees its own expanded folders in the same tab', async t => {
+  const { page, button } = await library(t);
+  const folder = button(`${city}文件夹`);
+  await folder.click();
+  await button(cityFeed).waitFor({ state: 'hidden' });
+  await button('更多选项').click();
+  await button('退出登录').click();
+  await page.getByRole('textbox', { name: '邮箱', exact: true }).fill('reader-b@example.test');
+  await page.locator('input[type="password"]').fill('local-preview');
+  await button('登录').click();
+  await button(cityFeed).waitFor();
+  assert.equal(await folder.getAttribute('aria-expanded'), 'true');
+});
+
+regression('sidebar arrows move focus only and the active scope is announced', async t => {
+  const { page, button, calls } = await library(t);
+  const all = button('全部文章'), later = button('稍后读'), view = button(`查看文件夹：${city}`);
+  const current = async locator => (await locator.getAttribute('aria-current')) === 'page';
+  await view.waitFor();
+  assert.ok(await current(all));
+  assert.ok(!await current(view));
+  const before = [...calls], start = page.url();
+  await all.press('ArrowDown');
+  assert.ok(await later.evaluate(el => el === document.activeElement), '↓ focuses 稍后读');
+  await page.keyboard.press('ArrowUp');
+  assert.ok(await all.evaluate(el => el === document.activeElement), '↑ focuses 全部文章');
+  await button(title).press('ArrowDown');
+  assert.ok(await button(second).evaluate(el => el === document.activeElement), '↓ focuses the next title without opening it');
+  assert.deepEqual(calls, before);
+  assert.equal(page.url(), start);
+  await view.click();
+  await page.waitForURL('**/#folder=g0');
+  assert.ok(await current(view));
+  assert.ok(!await current(all));
+});
+
+regression('J and 下一篇 keep the current article row visible down a long list', async t => {
+  const { page, button } = await library(t);
+  await button(title).click();
+  for (const [i, article] of articles.slice(0, 18).entries()) {
+    if (i % 2) await page.keyboard.press('j');
+    else if (i) await button('下一篇').click();
+    const row = button(`${article.isStarred ? '★ ' : ''}${article.title}，当前文章`);
+    await row.waitFor();
+    await button('收藏').or(button('取消收藏')).waitFor();
+    // Playwright visibility alone includes rows outside a nested scrollport.
+    const ratio = await row.evaluate(el => new Promise(resolve => {
+      const observer = new IntersectionObserver(([entry]) => { observer.disconnect(); resolve(entry.intersectionRatio); });
+      observer.observe(el);
+    }));
+    assert.ok(ratio >= 0.99, `Article ${article.id} is only ${Math.round(ratio * 100)}% visible`);
+  }
+});
+
+// The NSH root clips overflow. Document scrollWidth alone misses truncated controls.
+function clippedContent(page, width) {
+  return page.getByRole('button').or(page.getByLabel(body, { exact: true })).evaluateAll((elements, width) => elements.flatMap(el => {
+    const box = el.getBoundingClientRect();
+    if (!box.width || !box.height) return [];
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const rects = [box, ...range.getClientRects()];
+    const left = Math.min(...rects.map(r => r.left)), right = Math.max(...rects.map(r => r.right));
+    return left < -1 || right > width + 1 ? [`${el.getAttribute('aria-label') || el.textContent} [${left}, ${right}]`] : [];
+  }), width);
+}
+
+for (const width of [320, 390]) {
+  regression(`${width}px touch library keeps list, subscriptions and reader content inside the viewport`, async t => {
+    const { page, button, calls } = await library(t, width);
+    const clipped = {};
+    async function check(screen) {
+      assert.deepEqual(await page.evaluate(() => [innerWidth, document.documentElement.scrollWidth]), [width, width]);
+      const items = await clippedContent(page, width);
+      if (items.length) clipped[screen] = items;
+    }
+    await check('list');
+    await button('选择订阅').tap();
+    const folder = button(`${design}文件夹`);
+    await button(designFeed).waitFor();
+    await check('subscriptions');
+    await folder.tap();
+    await button(designFeed).waitFor({ state: 'hidden' });
+    await button(`查看文件夹：${city}`).tap();
+    await button(title).waitFor();
+    await button(other).waitFor({ state: 'hidden' });
+    neverOpened(calls);
+    await button(title).tap();
+    await page.getByLabel(body, { exact: true }).first().waitFor();
+    await check('reader');
+    await button('返回列表').tap();
+    await button('选择订阅').tap();
+    assert.equal(await folder.getAttribute('aria-expanded'), 'false');
+    assert.deepEqual(clipped, {}, `Clipped at ${width}px: ${JSON.stringify(clipped)}`);
+  });
+}
+
+if (screenshotDir) {
+  for (const width of [1557, 320, 390]) {
+    test(`capture ${width}px library`, async t => {
+      const { page, button } = await library(t, width);
+      await mkdir(screenshotDir, { recursive: true });
+      const save = screen => page.screenshot({ path: join(screenshotDir, `${width}-${screen}.png`), animations: 'disabled' });
+      if (width === 1557) await button(designFeed).waitFor();
+      await save('list');
+      if (width < 900) await button('选择订阅').tap();
+      await button(cityFeed).waitFor();
+      if (width < 900) await save('subscriptions');
+      const folder = button(`${city}文件夹`);
+      if (await folder.count()) {
+        await folder.click();
+        await button(cityFeed).waitFor({ state: 'hidden' });
+        await save('collapsed');
+        await folder.click();
+        await button(cityFeed).waitFor();
+      } else t.diagnostic('This build has no folder disclosure control');
+      if (width < 900) await page.goBack();
+      await button(title).click();
+      await page.getByLabel(body, { exact: true }).first().waitFor();
+      await save('reader');
+    });
+  }
+}

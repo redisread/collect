@@ -22,6 +22,12 @@ export async function saveAppearance(mode: Mode) {
 }
 
 export const foreground = () => colorScheme() === "dark" ? "#e6ede8" : "#202923";
+export const accent = () => colorScheme() === "dark" ? "#91ccba" : "#1c6657";
+export const muted = () => colorScheme() === "dark" ? "#b0bcb7" : "#596860";
+export const paper = () => colorScheme() === "dark" ? "#191d1b" : "#ffffff";
+export const sidebar = () => colorScheme() === "dark" ? "#202623" : "#f3f6f3";
+export const divider = () => colorScheme() === "dark" ? "#353e38" : "#dfe5e0";
+export const selection = () => colorScheme() === "dark" ? "#263e35" : "#dcece3";
 export const inputColors = () => ({ color: foreground(), backgroundColor: colorScheme() === "dark" ? "#272d29" : "#ffffff", placeholderColor: colorScheme() === "dark" ? "#bcc7bf" : "#526259" });
 
 export const keyboardFocusRing = (color?: string) => ({

@@ -16,11 +16,14 @@ for (const name of [
 ]) {
   await cp(join(root, "frontend/public", name), join(output, name), { recursive: true });
 }
-await cp(join(root, "apps/client/web/pwa.js"), join(output, "collect-pwa.js"));
+for (const ext of ["js", "css"]) {
+  await cp(join(root, `apps/client/web/pwa.${ext}`), join(output, `collect-pwa.${ext}`));
+}
 const path = join(output, "index.html");
-const controls = `<aside aria-label="应用安装与更新" style="position:fixed;right:8px;bottom:8px;z-index:1000">
-<button id="collect-install" hidden>安装 Collect</button>
-<button id="collect-update" hidden>更新并刷新</button><button id="collect-later" hidden>稍后更新</button>
+const controls = `<aside id="collect-pwa" aria-label="应用安装与更新" hidden>
+<button type="button" id="collect-install" hidden>安装 Collect</button>
+<button type="button" id="collect-update" hidden>更新并刷新</button>
+<button type="button" id="collect-later" hidden>稍后更新</button>
 <span id="collect-pwa-status" role="status"></span></aside>
 <script type="module" src="/collect-pwa.js"></script>`;
 const appleMetadata = `<link rel="icon" type="image/svg+xml" href="/collect.svg">
@@ -41,9 +44,15 @@ if (preloads.length) html = html.replace("<head>", "<head>\n" + preloads.join("\
 if (!html.includes('name="apple-mobile-web-app-title"')) {
   html = html.replace("</head>", appleMetadata + "\n</head>");
 }
-const finalHtml = html.includes('id="collect-install"')
-  ? html
-  : html.replace('lang="en"', 'lang="zh-CN"').replace("</body>", controls + "</body>");
+if (!html.includes('href="/collect-pwa.css"')) {
+  html = html.replace("</head>", '<link rel="stylesheet" href="/collect-pwa.css">\n</head>');
+}
+// Re-preparing an older package must replace its fixed aside and its module together.
+const previousHost = /<aside\b[^>]* aria-label="应用安装与更新"[^>]*>[\s\S]*?<\/aside>\s*<script type="module" src="\/collect-pwa\.js"><\/script>/;
+html = html.replace('lang="en"', 'lang="zh-CN"');
+const finalHtml = previousHost.test(html)
+  ? html.replace(previousHost, controls)
+  : html.replace("</body>", controls + "</body>");
 const bytes = Buffer.from(finalHtml);
 await Promise.all([
   writeFile(path, bytes),

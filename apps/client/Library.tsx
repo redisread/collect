@@ -1,7 +1,8 @@
 import { compactArticle } from "../../api/src/lib/compact-article";
-import { foreground } from "./appearance";
-import { cleanup, keymap, Scroll, signal, colorScheme, Storage, Text, UrlScheme, View, windowSize } from "nsh";
+import { divider, foreground, muted, paper, sidebar } from "./appearance";
+import { cleanup, computed, keymap, Scroll, signal, Storage, Text, UrlScheme, View, windowSize } from "nsh";
 import { api, type Article, type CompactArticle, type Feed, type Folder, type SmartGroup, RequestError } from "./api";
+import { LibraryControl } from "./LibraryControl";
 import { ArticleRow } from "./ArticleRow";
 import { openUrl, PanResponder, type ViewRef } from "nsh";
 import { Action } from "./Action";
@@ -9,7 +10,7 @@ import { SearchForm } from "./SearchForm";
 import { translateInBrowser } from "../../frontend/src/lib/translate-browser";
 import { ArticleDocument } from "./ArticleDocument";
 import { Reader } from "./Reader";
-import { readRoute, writeRoute, type Route } from "./navigation";
+import { focusRow, readRoute, writeRoute, type Route } from "./navigation";
 
 export function Library(props: { onExpired: () => void; onLogout: () => void; onManage: () => void; onSettings: () => void }) {
   const route = signal(readRoute());
@@ -30,19 +31,73 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   const loading = signal(false);
   const error = signal("");
   const wide = () => windowSize().width >= 900;
+  const inColumns = () => wide() && !!route().article;
+  const railWidth = () => Math.max(188, Math.min(248, windowSize().width * 0.17));
+  // Disclosure belongs to the signed-in library instance and survives route changes.
+  const collapsed = signal(new Set<string>());
+  function toggleFolder(id: string) {
+    const next = new Set(collapsed());
+    if (next.has(id)) next.delete(id); else next.add(id);
+    collapsed.set(next);
+  }
+  const sections = computed(() => [...folders(), { id: "", name: "未分类" }].map(folder => ({
+    ...folder, feeds: feeds().filter(feed => (feed.folderId ?? "") === folder.id),
+  })));
+  function scopeKey(r: Route) {
+    if (r.query) return "query:" + r.query;
+    if (r.group) return "group:" + r.group;
+    if (r.feed) return "feed:" + r.feed;
+    if (r.folder) return "folder:" + r.folder;
+    return r.searchFilter || (r.starred ? "starred" : "all");
+  }
+  const links = computed(() => [
+    { key: "all", icon: "library" as const, label: "全部文章", open: () => list("", false) },
+    { key: "read_later", icon: "later" as const, label: "稍后读", open: () => go({ feed: "", article: "", subscriptions: false, searchFilter: "read_later" }) },
+    { key: "starred", icon: "star" as const, label: "我的收藏", open: () => list("", true) },
+    ...groups().map(g => ({ key: "group:" + g.id, icon: "group" as const, label: g.name,
+      open: () => go({ group: g.id, feed: "", article: "", subscriptions: false }) })),
+  ]);
+  const currentScope = computed(() => scopeKey(route()));
+  function listTitle() {
+    const r = route();
+    if (r.query) return "搜索：" + r.query;
+    const link = links().find(item => item.key === currentScope());
+    if (link) return link.label;
+    if (r.group) return "智能分组";
+    if (r.feed) return feeds().find(f => f.id === r.feed)?.title ?? "订阅";
+    if (r.folder) return folders().find(f => f.id === r.folder)?.name ?? "文件夹";
+    return "未读";
+  }
+  const directoryRefs = new Map<string, ViewRef>();
+  const directoryOrder = computed(() => [...links().map(link => link.key), ...sections().flatMap(folder => [
+    "disclose:" + folder.id, ...(collapsed().has(folder.id) ? [] : folder.feeds.map(feed => "feed:" + feed.id)),
+  ])]);
+  function directoryFocus(id: string) {
+    return {
+      onRef: (ref: ViewRef) => directoryRefs.set(id, ref),
+      onStep: (delta: number) => {
+        const order = directoryOrder();
+        focusRow(directoryRefs.get(order[order.indexOf(id) + delta]));
+      },
+    };
+  }
   let generation = 0;
   let loadedFeed: string | undefined;
   let page = 1;
   const help = signal(false), dragging = signal("");
   const dropZones = new Map<string, ViewRef>();
-  let sidebarFocus: ViewRef | undefined;
   let pendingDetailFocus = "";
   let detailFocus: ViewRef | undefined;
   const rowFocus = new Map<string,ViewRef>();
+  function moveRowFocus(id: string, direction: number) {
+    const rows = articles();
+    const next = rows[rows.findIndex(row => row.id === id) + direction];
+    if (next) focusRow(rowFocus.get(next.id));
+  }
   function column(index: number) {
     if (index === 1) {
       if (!wide()) go({...route(),article:"",subscriptions:true});
-      sidebarFocus?.focus();
+      directoryRefs.get("all")?.focus();
     } else if (index === 2) {
       if (!wide()) list();
       rowFocus.get(active()?.id ?? articles()[0]?.id)?.focus();
@@ -162,6 +217,9 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     } finally {
       if (ticket === generation) {
         loading.set(false);
+        if (wide() && target.article) {
+          rowFocus.get(target.article)?.reveal({ vertical: "nearest", animated: false });
+        }
         if (returnFocus && !target.article && !target.subscriptions) {
           const id = articles().some(item => item.id === returnFocus) ? returnFocus : articles()[0]?.id;
           returnFocus = "";
@@ -344,20 +402,20 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   cleanup(() => { alive = false; generation++; });
   void refresh();
 
-  return <View style={{ flex: 1, gap: 8 }}>
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-      <If when={wide() || !route().article}>
-      <Action label="搜索文章" expanded={searching()} onRef={ref => { searchTrigger = ref; }}
-        onPress={() => searching() ? closeSearch() : openSearch()} />
-      <If when={!wide() && !route().subscriptions && !route().article}>
-        <Action label="选择订阅" onPress={() => go({ ...route(), article: "", subscriptions: true })} />
-      </If>
-      </If>
-      <If when={wide() || !route().article || menu()}>
-      <Action label="更多选项" expanded={menu()} onRef={ref => { menuTrigger = ref; }}
-        onPress={() => { searching.set(false); readerTools.set(false); menu.set(!menu()); }} />
-      </If>
-    </View>
+  return <View style={{ flex: 1, minHeight: 0, backgroundColor: paper() }}>
+    <If when={wide() || !route().article || menu()}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", minHeight: wide() ? 58 : 48, paddingHorizontal: wide() ? 22 : 6,
+        borderBottomWidth: 1, borderBottomColor: divider(), gap: 2 }}>
+        <If when={wide()}><Text style={{ flex: 1, color: foreground(), fontSize: 24, fontWeight: 750, letterSpacing: -1 }}>Collect</Text></If>
+        <LibraryControl icon="search" label="搜索文章" expanded={searching()} onRef={ref => { searchTrigger = ref; }}
+          onPress={() => searching() ? closeSearch() : openSearch()} />
+        <If when={!wide() && !route().article}>
+          <LibraryControl icon="folder" label={route().subscriptions ? "返回列表" : "选择订阅"} onPress={() => route().subscriptions ? list() : go({ ...route(), article: "", subscriptions: true })} />
+        </If>
+        <LibraryControl icon="menu" name="更多选项" label={wide() ? "更多选项" : "更多"} expanded={menu()} onRef={ref => { menuTrigger = ref; }}
+          onPress={() => { searching.set(false); readerTools.set(false); menu.set(!menu()); }} />
+      </View>
+    </If>
     <If when={menu()}><View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       <Action label="快捷键" onPress={()=>help.set(!help())} />
       <Action label="刷新" onPress={refresh} />
@@ -370,36 +428,50 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       searching.set(false); go(next);
     }} onCancel={closeSearch} /></If>
     <If when={!!error()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">{error()}</Text></If>
-    <View style={{ flex: 1, flexDirection: "row", gap: 10 }}>
+    <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
       <If when={wide() || route().subscriptions}>
-        <View style={{ width: wide() ? 180 : "100%", gap: 12 }}>
-          <Text style={{ color: foreground(), fontSize: 19, fontWeight: "bold" }}>订阅</Text>
-          <Scroll style={{ flex: 1 }}><View style={{ gap: 6 }}>
-            <Action onRef={ref=>{sidebarFocus=ref;}} label="全部文章" onPress={() => list("", false)} />
-            <Action label="稍后读" onPress={()=>go({feed:"",article:"",subscriptions:false,searchFilter:"read_later"})} />
-            <Action label="我的收藏" onPress={() => list("", true)} />
-            <Each of={groups()}>{group => <Action label={group().name} onPress={() => go({ group: group().id, feed: "", article: "", subscriptions: false })} />}</Each>
-            <Each of={folders()}>{folder => <View style={{ gap: 4 }}>
-              <View ref={ref=>dropZones.set(folder().id,ref)} style={{padding:5}}><Text style={{ color: foreground(), fontWeight: "bold" }}>{folder().name}</Text></View>
-              <Each of={feeds().filter(feed => feed.folderId === folder().id)}>{feed => <View {...feedGesture(feed().id)}><Action label={feed().title} onPress={() => { if (!dragging()) list(feed().id, false); }} /></View>}</Each>
+        <View style={{ width: wide() ? railWidth() : "100%", paddingHorizontal: 12, paddingTop: wide() ? 20 : 8,
+          backgroundColor: sidebar(), borderEndWidth: wide() ? 1 : 0, borderEndColor: divider() }}>
+          <Scroll style={{ flex: 1 }}><View style={{ paddingBottom: 20 }}>
+            <Each of={links()} key={link => link.key}>{link => <LibraryControl {...directoryFocus(link().key)}
+              icon={link().icon} label={link().label} selected={currentScope() === link().key} onPress={() => link().open()} />}</Each>
+            <Text style={{ color: muted(), marginTop: 24, marginBottom: 6, paddingHorizontal: 10, fontSize: 13, fontWeight: 600 }}>订阅</Text>
+            <Each of={sections()} key={folder => folder.id}>{folder => <View>
+              <View ref={ref => dropZones.set(folder().id, ref)} style={{ flexDirection: "row", alignItems: "center" }}>
+                <LibraryControl {...directoryFocus("disclose:" + folder().id)} fill icon="folder" label={folder().name} name={folder().name + "文件夹"}
+                  expanded={!collapsed().has(folder().id)} onPress={() => toggleFolder(folder().id)} />
+                <If when={!!folder().id}><LibraryControl compact label="查看" name={"查看文件夹：" + folder().name}
+                  onStep={directoryFocus("disclose:" + folder().id).onStep} selected={currentScope() === "folder:" + folder().id} onPress={() => go({feed:"",folder:folder().id,article:"",subscriptions:false})} /></If>
+              </View>
+              <If when={!collapsed().has(folder().id)}>
+                <Each of={folder().feeds} key={feed => feed.id}>{feed => <View {...feedGesture(feed().id)}>
+                  <LibraryControl {...directoryFocus("feed:" + feed().id)} nested compact={wide()} selected={currentScope() === "feed:" + feed().id} label={feed().title} onPress={() => { if (!dragging()) list(feed().id, false); }} />
+                </View>}</Each>
+              </If>
             </View>}</Each>
-            <View ref={ref=>dropZones.set("",ref)} style={{padding:5}}><Text style={{ color: foreground() }}>未分类</Text></View>
-            <Each of={feeds().filter(feed => !feed.folderId)}>{feed => <View {...feedGesture(feed().id)}><Action label={feed().title} onPress={() => { if (!dragging()) list(feed().id, false); }} /></View>}</Each>
           </View></Scroll>
         </View>
       </If>
       <If when={wide() || (!route().article && !route().subscriptions)}>
-        <View style={{ width: wide() ? Math.min(330, windowSize().width * 0.27) : "100%", gap: 8 }}>
-          <Text style={{ color: foreground(), fontSize: 21, fontWeight: "bold" }}>{route().query ? "搜索：" + route().query : route().group ? groups().find(g => g.id === route().group)?.name ?? "智能分组" : route().searchFilter === "read_later" ? "稍后读" : route().starred ? "我的收藏" : feeds().find(f => f.id === route().feed)?.title ?? "全部文章"}</Text>
-          <Scroll style={{ flex: 1 }}><View style={{ gap: 6 }}>
+        <View style={{ flex: inColumns() ? undefined : 1, minWidth: 0, width: inColumns() ? Math.min(368, windowSize().width * 0.25) : undefined,
+          paddingHorizontal: inColumns() || !wide() ? 8 : 32, borderEndWidth: inColumns() ? 1 : 0, borderEndColor: divider() }}>
+          <View style={{ flex: 1, width: "100%", maxWidth: 1000, alignSelf: "center" }}>
+          <View style={{ flexDirection: "row", alignItems: "baseline", gap: 12, paddingHorizontal: 15, paddingTop: wide() ? 24 : 16,
+            paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: divider() }}>
+            <Text style={{ flex: 1, minWidth: 0, color: foreground(), fontSize: wide() && !inColumns() ? 30 : 22, fontWeight: 700 }}>{listTitle()}</Text>
+            <If when={total() > 0}><Text style={{ fontSize: 13, color: muted() }}>{total()} 篇</Text></If>
+          </View>
+          <Scroll style={{ flex: 1 }}><View>
             <If when={!loading() && !error() && !articles().length}><Text style={{ color: foreground() }}>暂无文章</Text></If>
-            <Each of={articles()}>{row => <ArticleRow selected={route().article === row().id} source={feeds().find(f => f.id === row().feedId)?.title} onRef={ref => rowFocus.set(row().id, ref)} article={row()} onFlag={field=>flag(field,row())} onOpen={() => open(row().id)} />}</Each>
+            <Each of={articles()} key={article => article.id}>{row => <ArticleRow layout={wide() && !inColumns() ? "index" : "compact"} selected={route().article === row().id} source={feeds().find(f => f.id === row().feedId)?.title} onRef={ref => rowFocus.set(row().id, ref)} article={row()} onStep={direction => moveRowFocus(row().id, direction)} onFlag={field=>flag(field,row())} onOpen={() => open(row().id)} />}</Each>
             <If when={articles().length < total()}><Action label="加载更多" onPress={more} /></If>
           </View></Scroll>
+          </View>
         </View>
       </If>
-      <If when={wide() || !!route().article}>
-        <View style={{ flex: 1, gap: 12, padding: wide() ? 28 : 2, backgroundColor: colorScheme() === "dark" ? "#1b1c1e" : "#ffffff", borderRadius: 12 }}>
+      <If when={!!route().article}>
+        <View style={{ flex: 1, minWidth: 0, paddingHorizontal: wide() ? 24 : 12, paddingVertical: wide() ? 20 : 8 }}>
+          <View style={{ flex: 1, width: "100%", maxWidth: 780, alignSelf: "center" }}>
           <Each of={active() ? [active()!] : []} key={item => item.id + ":" + (item.content ?? "")}>{item =>
             <Reader renderDocument={renderBody=><ArticleDocument browserTranslate={translateInBrowser} hideTools={!readerTools()} article={item()} renderBody={renderBody}/>} navigation={{
               next: (removedIndex() ?? (articles().findIndex(a => a.id === item().id) + 1)) < total() ? () => { void step(1); } : undefined,
@@ -409,10 +481,11 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
             }} onRef={ref=>{detailFocus=ref; if (pendingDetailFocus === item().id) { pendingDetailFocus=""; ref.focus(); }}} feed={feeds().find(f=>f.id===item().feedId)} onAutoExtract={autoExtract} article={item()} onStar={()=>flag("isStarred")} onRead={()=>flag("isRead")} onLater={()=>flag("isReadLater")} onOriginal={original} onExtract={extract} onBack={() => list()} onProgress={saveProgress} registerFlush={flush => { flushReader = flush; }} />
           }</Each>
           <If when={!active()}>
-            <Text style={{ color: foreground() }}>{loading() ? "正在加载…" : route().article ? "无法打开文章" : "选择文章开始阅读"}</Text>
+            <Text style={{ color: foreground() }}>{loading() ? "正在加载…" : "无法打开文章"}</Text>
             <If when={!!route().article && !loading()}><Action label="重试" onPress={() => { void show(route(), true); }} /></If>
             <If when={!!route().article}><Action label="返回列表" onPress={() => list()} /></If>
           </If>
+          </View>
         </View>
       </If>
     </View>

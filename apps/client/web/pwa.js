@@ -1,83 +1,103 @@
 // Browser install and lifecycle events belong to the NSH Web host.
+const host = document.getElementById("collect-pwa");
 const install = document.getElementById("collect-install");
 const update = document.getElementById("collect-update");
 const later = document.getElementById("collect-later");
 const status = document.getElementById("collect-pwa-status");
-let prompt,
-  waiting,
-  applying = false;
-const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
-if (
-  !standalone &&
-  (/iPhone|iPad|iPod/.test(navigator.userAgent) ||
-    (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1))
-)
-  install.hidden = false;
+const displayMode = matchMedia("(display-mode: standalone)");
+const standalone = () => displayMode.matches || navigator.standalone;
+const appleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+  (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const shareInstall = isSecureContext && appleMobile && /Safari\//.test(navigator.userAgent);
+let installed = false;
+let prompt;
+let offered;
+let applying = false;
+
+function render() {
+  install.hidden = installed || standalone() || !(prompt || shareInstall);
+  update.hidden = later.hidden = !offered;
+  host.hidden = install.hidden && update.hidden && !status.textContent;
+}
+render();
+displayMode.addEventListener("change", () => {
+  status.textContent = "";
+  render();
+});
 addEventListener("beforeinstallprompt", (event) => {
+  if (installed || standalone()) return;
   event.preventDefault();
   prompt = event;
-  install.hidden = false;
+  status.textContent = "";
+  render();
 });
 install.onclick = async () => {
   if (!prompt) {
-    status.textContent = "在浏览器分享菜单中选择“添加到主屏幕”。";
+    status.textContent = status.textContent ? "" : "在浏览器分享菜单中选择“添加到主屏幕”。";
     return;
   }
   const current = prompt;
   prompt = undefined;
-  install.hidden = true;
+  render();
   try {
     await current.prompt();
     await current.userChoice;
   } catch {
-    status.textContent = "可从浏览器菜单安装 Collect。";
+    if (!installed && !standalone()) status.textContent = "可从浏览器菜单安装 Collect。";
+    render();
   }
 };
 addEventListener("appinstalled", () => {
-  install.hidden = true;
+  installed = true;
+  prompt = undefined;
   status.textContent = "";
+  render();
 });
+
 if ("serviceWorker" in navigator) {
+  const sw = navigator.serviceWorker;
+  let previousController = sw.controller;
+  let deferred;
   function offer(worker) {
-    if (!worker || !navigator.serviceWorker.controller) return;
-    waiting = worker;
-    update.hidden = later.hidden = false;
+    if (!worker || !sw.controller || worker === deferred) return;
+    offered = worker;
+    render();
   }
-  let hadController = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.addEventListener("controllerchange", () => {
+  sw.addEventListener("controllerchange", () => {
     if (applying) location.reload();
-    else if (hadController) offer(navigator.serviceWorker.controller);
-    hadController = true;
+    else if (previousController && previousController !== sw.controller) offer(sw.controller);
+    previousController = sw.controller;
   });
-  navigator.serviceWorker
-    .register("/sw.js", { updateViaCache: "none" })
-    .then((reg) => {
-      offer(reg.waiting);
-      reg.addEventListener("updatefound", () => {
-        const next = reg.installing;
-        next?.addEventListener("statechange", () => {
-          if (next.state === "installed") offer(next);
-        });
+  sw.register("/sw.js", { updateViaCache: "none" }).then((reg) => {
+    offer(reg.waiting);
+    function watchInstalling() {
+      const next = reg.installing;
+      next?.addEventListener("statechange", () => {
+        if (next.state === "installed") offer(next);
       });
-      document.addEventListener("visibilitychange", () => {
-        if (!document.hidden) reg.update().catch(() => {});
-      });
-      addEventListener("pageshow", () => reg.update().catch(() => {}));
-    })
-    .catch(() => {
-      status.textContent = "离线提示暂时不可用。";
-    });
-  update.onclick = () => {
-    if (waiting?.state === "activated") {
-      location.reload();
-      return;
     }
-    if (waiting) {
+    watchInstalling();
+    reg.addEventListener("updatefound", watchInstalling);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) reg.update().catch(() => {});
+    });
+    addEventListener("pageshow", () => reg.update().catch(() => {}));
+  }).catch(() => {
+    status.textContent = "离线提示暂时不可用。";
+    render();
+  });
+  update.onclick = () => {
+    if (offered && (offered === sw.controller || offered.state === "activated")) {
+      location.reload();
+    } else if (offered && !applying) {
       applying = true;
-      waiting.postMessage({ type: "SKIP_WAITING" });
+      update.disabled = later.disabled = true;
+      offered.postMessage({ type: "SKIP_WAITING" });
     }
   };
   later.onclick = () => {
-    update.hidden = later.hidden = true;
+    deferred = offered;
+    offered = undefined;
+    render();
   };
 }
