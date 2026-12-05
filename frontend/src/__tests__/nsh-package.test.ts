@@ -36,6 +36,11 @@ it("preserves the encoded PWA entry and only marks content-addressed module URLs
     expect(bytes.toString()).toContain('name="apple-mobile-web-app-title" content="Collect"');
     expect(brotliDecompressSync(readFileSync(home + ".br")).equals(bytes)).toBe(true);
     expect(gunzipSync(readFileSync(home + ".gz")).equals(bytes)).toBe(true);
+
+    const legacyHost = '<aside aria-label="应用安装与更新" style="position:fixed;right:8px;bottom:8px;z-index:1000"><button id="collect-install" hidden>安装 Collect</button></aside>';
+    writeFileSync(home, bytes.toString().replace(/<aside\b[\s\S]*?<\/aside>/, legacyHost));
+    execFileSync(process.execPath, [prepare, dir]);
+    expect(readFileSync(home)).toEqual(bytes);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -1,10 +1,11 @@
-import { foreground, keyboardFocusRing } from "./appearance";
+import { accent, divider, foreground, keyboardFocusRing, muted, selection } from "./appearance";
 import { PanResponder, Text, View, colorScheme, type ViewRef } from "nsh";
 import type { CompactArticle } from "./api";
 
 export function ArticleRow(props: {
   article: CompactArticle;
   source?: string;
+  layout?: "index" | "compact";
   selected?: boolean;
   onRef: (ref: ViewRef) => void;
   onOpen: () => void;
@@ -37,7 +38,12 @@ export function ArticleRow(props: {
       onPress={() => {
         if (!dragged) props.onOpen();
       }}
-      style={{
+      style={props.layout ? {
+        flexDirection: props.layout === "index" ? "row" : "column", alignItems: props.layout === "index" ? "center" : "stretch",
+        gap: props.layout === "index" ? 28 : 4, paddingHorizontal: 12, paddingVertical: props.layout === "index" ? 18 : 12,
+        borderBottomWidth: 1, borderBottomColor: divider(), borderStartWidth: 3,
+        borderStartColor: props.selected ? accent() : "transparent", backgroundColor: props.selected ? selection() : "transparent", cursor: "pointer",
+      } : {
         padding: 14,
         gap: 5,
         borderLeftWidth: 3,
@@ -46,8 +52,10 @@ export function ArticleRow(props: {
         backgroundColor: props.selected ? (colorScheme() === "dark" ? "#303d4a" : "#e8eff7") : (colorScheme() === "dark" ? "#202122" : "#ffffff"),
       }}
     >
-      <If when={!!props.source}><Text style={{ fontSize: 12, color: colorScheme() === "dark" ? "#adb6be" : "#58646e" }}>{props.source}</Text></If>
-      <Text style={{ fontSize: 17, color: foreground(), fontWeight: props.article.isRead ? "normal" : "bold" }}>{title()}</Text>
+      <Text style={{ flex: props.layout === "index" ? 1 : undefined, minWidth: 0,
+        fontSize: props.layout === "index" ? 18 : 17, lineHeight: props.layout === "index" ? 28 : props.layout ? 24 : undefined,
+        color: foreground(), fontWeight: props.article.isRead ? 400 : props.layout ? 650 : 700 }}>{title()}</Text>
+      <If when={!!props.source}><Text style={{ width: props.layout === "index" ? 152 : undefined, fontSize: 13, lineHeight: 19, color: muted() }}>{props.source}</Text></If>
     </View>
   );
 }

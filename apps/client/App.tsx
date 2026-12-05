@@ -62,8 +62,8 @@ function App() {
 
   void restoreAppearance();
   restore();
-  return <View style={{ flex: 1, padding: windowSize().width < 450 ? 12 : 24, gap: 10, backgroundColor: colorScheme() === "dark" ? "#161718" : "#f6f6f8" }}>
-    <If when={screen() !== "library" || windowSize().width >= 900}><Text style={{ fontSize: 26, fontWeight: "bold", color: colorScheme() === "dark" ? "#f4f5f6" : "#22252a" }}>Collect</Text></If>
+  return <View style={{ flex: 1, padding: screen() === "library" ? 0 : windowSize().width < 450 ? 12 : 24, gap: screen() === "library" ? 0 : 10, backgroundColor: colorScheme() === "dark" ? "#161718" : "#f6f6f8" }}>
+    <If when={screen() !== "library"}><Text style={{ fontSize: 26, fontWeight: "bold", color: colorScheme() === "dark" ? "#f4f5f6" : "#22252a" }}>Collect</Text></If>
     <If when={busy()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">正在加载…</Text></If>
     <If when={!!error()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">{error()}</Text></If>
     <If when={screen() === "session" && !busy()}><Action label="重新连接" onPress={restore} /></If>
