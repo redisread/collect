@@ -119,8 +119,8 @@ function App() {
 
   return <View style={{flex: 1, padding: 16, gap: 12}}>
     <If when={!!message()}><Text accessibilityLiveRegion="polite" style={{color: foreground()}}>{message()}</Text></If>
-    <If when={signedIn() && (current() ? current()?.offline : offlinePage())}><Text style={{color: foreground()}}>正在阅读离线缓存</Text></If>
-    <If when={pending()}><Text style={{color: foreground()}}>收藏已保存在本机，等待同步</Text></If>
+    <If when={signedIn() && !managing() && (current() ? current()?.offline : offlinePage())}><Text style={{color: foreground()}}>正在阅读离线缓存</Text></If>
+    <If when={pending() && !managing()}><Text style={{color: foreground()}}>收藏已保存在本机，等待同步</Text></If>
     <If when={busy()}><Text style={{color: foreground()}}>加载中…</Text></If>
     <If when={!signedIn()}>
       <Text style={{fontSize: 28, fontWeight: "bold", color: foreground()}}>登录 Collect</Text>
