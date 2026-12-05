@@ -2,12 +2,13 @@ import { Input } from "nsh/base";
 import { mount, signal, Text, View } from "nsh";
 import { api, RequestError } from "./api";
 import { writeRoute } from "./navigation";
+import { Subscriptions } from "./Subscriptions";
 import { Library } from "./Library";
 import { Action } from "./Action";
 
 const field = { height: 48, paddingHorizontal: 12, backgroundColor: "#ffffff", borderRadius: 8 };
 function App() {
-  const screen = signal<"session" | "login" | "library">("session");
+  const screen = signal<"session" | "login" | "library" | "manage">("session");
   const email = signal("");
   const password = signal("");
   const busy = signal(false);
@@ -71,9 +72,10 @@ function App() {
       <Action label="登录" onPress={login} />
     </If>
     <If when={screen() === "library"}>
-      <Library onExpired={() => { clearSession(); error.set("登录已过期，请重新登录"); }}
+      <Library onManage={() => screen.set("manage")} onExpired={() => { clearSession(); error.set("登录已过期，请重新登录"); }}
         onLogout={() => run(async () => { await api.logout(); writeRoute({ feed: "", article: "", subscriptions: false }, true); clearSession(); }, "退出失败，请重试")} />
     </If>
+    <If when={screen() === "manage"}><Subscriptions onBack={() => screen.set("library")} /></If>
   </View>;
 }
 

@@ -17,14 +17,20 @@ export interface Annotation {
   color?: string | null;
 }
 
+export interface Folder { id: string; name: string }
+
 export interface Feed {
+  folderId: string | null;
+  unsubscribedAt: string | null;
+  feedUrl: string;
+  autoExtract: boolean;
   id: string;
   title: string;
 }
 
 export class RequestError extends Error {
-  constructor(readonly status: number) {
-    super("请求失败");
+  constructor(readonly status: number, message = "请求失败") {
+    super(message);
   }
 }
 
@@ -36,7 +42,10 @@ async function request<T>(path: string, method = "GET", data?: object, keepalive
     headers: data ? { "Content-Type": "application/json" } : undefined,
     body: data ? JSON.stringify(data) : undefined,
   });
-  if (!response.ok) throw new RequestError(response.status);
+  if (!response.ok) {
+    const result = await response.json().catch(() => null) as {error?: unknown} | null;
+    throw new RequestError(response.status, typeof result?.error === "string" ? result.error : undefined);
+  }
   return await response.json() as T;
 }
 
@@ -50,9 +59,18 @@ export const api = {
   session: () => request<{user?: object} | null>("auth/get-session"),
   login: (email: string, password: string) => request("auth/sign-in/email", "POST", { email, password }),
   logout: () => request("auth/sign-out", "POST", {}),
-  feeds: () => data<Feed[]>("feeds"),
-  list: (feedId: string, page: number) =>
-    data<{ articles: Article[]; total: number }>("articles?page=" + page + (feedId ? "&feedId=" + encodeURIComponent(feedId) : "")),
+  feeds: async () => (await data<Feed[]>("feeds")).filter(feed => !feed.unsubscribedAt),
+  folders: () => data<Folder[]>("folders"),
+  addFeed: (url: string, folderId: string | null) => data<Feed>("feeds", "POST", { url, folderId }),
+  updateFeed: (id: string, changes: { title?: string; autoExtract?: boolean }) => data<Feed>("feeds/" + encodeURIComponent(id), "PUT", changes),
+  moveFeeds: (ids: string[], folderId: string | null) => data("feeds/batch/move", "POST", { ids, folderId }),
+  unsubscribe: (ids: string[]) => data("feeds/batch/unsubscribe", "POST", { ids }),
+  addFolder: (name: string) => data<Folder>("folders", "POST", { name }),
+  renameFolder: (id: string, name: string) => data<Folder>("folders/" + encodeURIComponent(id), "PUT", { name }),
+  removeFolder: (id: string) => data("folders/" + encodeURIComponent(id), "DELETE"),
+  orderFolders: (ids: string[]) => data("folders/reorder", "POST", { ids }),
+  list: (feedId: string, page: number, starred = false) =>
+    data<{ articles: Article[]; total: number }>("articles?page=" + page + (starred ? "&filter=starred" : "") + (feedId ? "&feedId=" + encodeURIComponent(feedId) : "")),
   annotations: (id: string) => data<Annotation[]>("annotations/article/" + encodeURIComponent(id)),
   createAnnotation: (articleId: string, type: Annotation["type"], content: string, textRange: TextAnchor) =>
     data<Annotation>("annotations", "POST", { articleId, type, content, textRange }),
