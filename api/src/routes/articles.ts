@@ -4,7 +4,7 @@ import { articleExpiry } from "../lib/article-retention";
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
-import { eq, and, desc, asc, sql, inArray, or, isNull } from "drizzle-orm";
+import { eq, and, desc, asc, sql, inArray, or, isNull, exists } from "drizzle-orm";
 import { getDb, type DB } from "../db";
 import { articles, feeds, readingStats } from "../db/schema";
 import type { Article } from "../db/schema";
@@ -356,35 +356,62 @@ articlesRoute.put("/:id/progress", async (c) => {
     };
 
     const db = getDb(c.env.DB);
-    const article = await getArticleForUser(db, id, userId);
-    if (!article) return c.json({ success: false, error: "文章不存在" }, 404);
-
     const progress = Math.max(0, Math.min(100, Math.round(body.progress)));
     const now = new Date().toISOString();
-    const shouldMarkAsRead = progress >= 95 && !article.isRead;
-
-    const updates: Partial<typeof article> = {
-      readingProgress: progress,
-      lastReadAt: now,
-    };
-
+    const owner = db.select({ id: feeds.id }).from(feeds)
+      .where(and(eq(feeds.id, articles.feedId), eq(feeds.userId, userId)));
+    const ownedArticle = and(eq(articles.id, id), exists(owner));
+    const updates: Partial<Article> = { readingProgress: progress, lastReadAt: now };
     if (body.position !== undefined) updates.lastReadPosition = body.position;
-    if (shouldMarkAsRead) updates.isRead = true;
+    if (progress >= 95) updates.isRead = true;
 
-    const [updated] = await db
-      .update(articles)
-      .set(updates)
-      .where(eq(articles.id, id))
-      .returning();
-
-    if (body.timeSpent && body.timeSpent > 0) {
-      await updateReadingStats(db, userId, now, body.timeSpent, shouldMarkAsRead);
+    const compact = c.req.query("view") === "progress";
+    // A scroll checkpoint needs only the acknowledgement. Avoid loading the body
+    // into D1's result, the Worker, and the browser on every scroll pause.
+    const write = db.update(articles).set(updates).where(ownedArticle);
+    const receipt = { id: articles.id, readingProgress: articles.readingProgress };
+    // D1 executes a batch atomically. Count the transition before the article
+    // becomes read, so two devices finishing it can only increment the count once.
+    const stats = body.timeSpent && body.timeSpent > 0
+      ? db.insert(readingStats).select(db.select({
+          id: sql<string>`${crypto.randomUUID()}`.as("id"),
+          userId: sql<string>`${userId}`.as("userId"),
+          date: sql<string>`${now.slice(0, 10)}`.as("date"),
+          articlesRead: sql<number>`case when ${progress} >= 95 and not coalesce(${articles.isRead}, 0) then 1 else 0 end`.as("articlesRead"),
+          articlesStarred: sql<number>`0`.as("articlesStarred"),
+          readingTimeMinutes: sql<number>`${body.timeSpent}`.as("readingTimeMinutes"),
+        }).from(articles).where(ownedArticle)).onConflictDoUpdate({
+          target: [readingStats.userId, readingStats.date],
+          set: {
+            articlesRead: sql`coalesce(${readingStats.articlesRead}, 0) + excluded.articles_read`,
+            readingTimeMinutes: sql`coalesce(${readingStats.readingTimeMinutes}, 0) + excluded.reading_time_minutes`,
+          },
+        })
+      : undefined;
+    if (compact) {
+      const save = write.returning(receipt);
+      const updated = stats ? (await db.batch([stats, save]))[1][0] : await save.get();
+      if (!updated) return c.json({ success: false, error: "文章不存在" }, 404);
+      return c.json({ success: true, data: updated });
     }
 
-    return c.json({
-      success: true,
-      data: { ...updated, markedAsRead: shouldMarkAsRead },
-    });
+    const previous = db.select({ isRead: articles.isRead }).from(articles).where(ownedArticle);
+    const save = write.returning();
+    const checkpoint = () => db.batch([previous, save]);
+    const [before, saved] = stats
+      ? await db.batch([previous, stats, save])
+          .then(([before, , saved]) => [before, saved] as const)
+          .catch(error => {
+            // Legacy clients can save a checkpoint even if daily statistics fail.
+            console.warn("Timed checkpoint batch failed, retrying without statistics", error);
+            return checkpoint();
+          })
+      : await checkpoint();
+    const updated = saved[0];
+    if (!updated) return c.json({ success: false, error: "文章不存在" }, 404);
+    return c.json({ success: true, data: {
+      ...updated, markedAsRead: progress >= 95 && !before[0].isRead,
+    } });
   } catch (err) {
     return c.json({ success: false, error: err instanceof Error ? err.message : "更新阅读进度失败" }, 500);
   }
@@ -396,19 +423,16 @@ articlesRoute.get("/:id/progress", async (c) => {
     const userId = c.get("userId");
     const id = c.req.param("id");
     const db = getDb(c.env.DB);
-    const article = await getArticleForUser(db, id, userId);
-    if (!article) return c.json({ success: false, error: "文章不存在" }, 404);
-
-    return c.json({
-      success: true,
-      data: {
-        articleId: article.id,
-        readingProgress: article.readingProgress ?? 0,
-        lastReadPosition: article.lastReadPosition,
-        lastReadAt: article.lastReadAt,
-        estimatedReadTime: article.estimatedReadTime,
-      },
-    });
+    const checkpoint = await db.select({
+      articleId: articles.id,
+      readingProgress: sql<number>`coalesce(${articles.readingProgress}, 0)`,
+      lastReadPosition: articles.lastReadPosition,
+      lastReadAt: articles.lastReadAt,
+      estimatedReadTime: articles.estimatedReadTime,
+    }).from(articles).innerJoin(feeds, eq(articles.feedId, feeds.id))
+      .where(and(eq(articles.id, id), eq(feeds.userId, userId))).get();
+    if (!checkpoint) return c.json({ success: false, error: "文章不存在" }, 404);
+    return c.json({ success: true, data: checkpoint });
   } catch (err) {
     return c.json({ success: false, error: err instanceof Error ? err.message : "获取阅读进度失败" }, 500);
   }
@@ -593,43 +617,6 @@ articlesRoute.get("/:id", async (c) => {
     return c.json({ success: false, error: err instanceof Error ? err.message : "获取文章失败" }, 500);
   }
 });
-
-// 辅助函数
-async function updateReadingStats(
-  db: DB,
-  userId: string,
-  date: string,
-  timeSpent: number,
-  markAsRead: boolean
-) {
-  try {
-    const dateStr = date.split("T")[0];
-    const [existing] = await db
-      .select()
-      .from(readingStats)
-      .where(and(eq(readingStats.userId, userId), eq(readingStats.date, dateStr)));
-
-    if (existing) {
-      await db
-        .update(readingStats)
-        .set({
-          readingTimeMinutes: (existing.readingTimeMinutes ?? 0) + timeSpent,
-          articlesRead: markAsRead ? (existing.articlesRead ?? 0) + 1 : (existing.articlesRead ?? 0),
-        })
-        .where(and(eq(readingStats.userId, userId), eq(readingStats.date, dateStr)));
-    } else {
-      await db.insert(readingStats).values({
-        userId,
-        date: dateStr,
-        readingTimeMinutes: timeSpent,
-        articlesRead: markAsRead ? 1 : 0,
-        articlesStarred: 0,
-      });
-    }
-  } catch (err) {
-    console.error("更新阅读统计失败:", err);
-  }
-}
 
 function highlightText(text: string, keyword: string): string {
   if (!keyword) return text;

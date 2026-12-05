@@ -118,7 +118,7 @@ export const api = {
     data<Annotation>("annotations", "POST", { articleId, type, content, textRange }),
   deleteAnnotation: (id: string) => data<{ id: string }>("annotations/" + encodeURIComponent(id), "DELETE"),
   detail: (id: string) => data<Article>("articles/" + encodeURIComponent(id)),
-  progress: (id: string, progress: number) => data<Article>("articles/" + encodeURIComponent(id) + "/progress", "PUT", { progress }, true),
+  progress: (id: string, progress: number) => data<Pick<Article, "id" | "readingProgress">>("articles/" + encodeURIComponent(id) + "/progress?view=progress", "PUT", { progress }, true),
   flag: (article: Article, field: "isRead" | "isStarred" | "isReadLater") => data<Article>("articles/" + encodeURIComponent(article.id), "PUT", { [field]: !article[field] }),
   extract: (id: string) => data<Pick<Article,"content">>("articles/" + encodeURIComponent(id) + "/extract", "POST", {}),
 };
