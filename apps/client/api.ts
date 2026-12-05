@@ -60,7 +60,24 @@ async function data<T>(path: string, method = "GET", payload?: object, keepalive
   return result.data;
 }
 
+export interface Preferences { articleSortOrder: "asc" | "desc"; articleRetentionDays: number }
+export interface Profile { id: string; name: string; email: string; image: string | null }
+export interface RetentionPreview { days: number; previousDays: number; count: number }
+
 export const api = {
+  preferences: () => data<Preferences>("settings"),
+  saveSort: (articleSortOrder: Preferences["articleSortOrder"]) => data<Pick<Preferences,"articleSortOrder">>("settings/article-sort", "PUT", { articleSortOrder }),
+  previewRetention: (days: number) => data<RetentionPreview>("settings/retention/preview", "POST", { days }),
+  saveRetention: (preview: RetentionPreview, confirmed: boolean) => data<Pick<Preferences,"articleRetentionDays">>("settings/retention", "PUT", { days: preview.days, previousDays: preview.previousDays, confirmed }),
+  profile: () => data<Profile>("profile"),
+  rename: (name: string) => data<Profile>("profile", "PUT", { name }),
+  removeAvatar: () => data<Profile>("profile/avatar", "DELETE"),
+  uploadAvatar: async (bytes: Uint8Array) => {
+    const response = await fetch("/api/profile/avatar", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "image/png" }, body: new Uint8Array(bytes).buffer });
+    const result = await response.json() as { success: boolean; data: Profile; error?: string };
+    if (!response.ok || !result.success) throw new RequestError(response.status, result.error || "头像上传失败");
+    return result.data;
+  },
   session: () => request<{user?: object} | null>("auth/get-session"),
   login: (email: string, password: string) => request("auth/sign-in/email", "POST", { email, password }),
   logout: () => request("auth/sign-out", "POST", {}),
