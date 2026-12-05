@@ -32,13 +32,15 @@ export function ArticleRow(props: {
       {...pan.panHandlers}
       ref={props.onRef}
       role="button"
-      accessibilityLabel={title()}
+      accessibilityLabel={props.selected ? title() + "，当前文章" : title()}
       onPress={() => {
         if (!dragged) props.onOpen();
       }}
       style={{
         padding: 14,
         gap: 5,
+        borderLeftWidth: 3,
+        borderLeftColor: props.selected ? (colorScheme() === "dark" ? "#2dd4bf" : "#0b6a61") : "transparent",
         borderRadius: 8,
         backgroundColor: props.selected ? (colorScheme() === "dark" ? "#303d4a" : "#e8eff7") : (colorScheme() === "dark" ? "#202122" : "#ffffff"),
       }}

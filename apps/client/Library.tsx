@@ -17,6 +17,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   const menu = signal(false);
   const readerTools = signal(false);
   let returnFocus = "";
+  const removedIndex = signal<number | null>(null);
   const folders = signal<Folder[]>([]);
   const articles = signal<Article[]>([]);
   const active = signal<Article | null>(null);
@@ -101,7 +102,10 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
 
   async function show(target: Route, refresh = false) {
     if (route().article && !target.article && !target.subscriptions) returnFocus = route().article;
-    if (target.article !== route().article) readerTools.set(false);
+    if (target.article !== route().article) {
+      readerTools.set(false);
+      removedIndex.set(null);
+    }
     menu.set(false);
     const returningToUnread = !!route().article && !target.article && target.searchFilter === "unread";
     const ticket = ++generation;
@@ -201,8 +205,18 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       articles.update(rows => rows.map(row => row.id === saved.id ? saved : row));
       if (route().starred || route().searchFilter) {
         const ticket = generation;
+        const previousIndex = articles().findIndex(row => row.id === saved.id);
         const result = await api.list(route(), 1);
-        if (ticket === generation) { articles.set(result.articles); total.set(result.total); page = 1; }
+        if (ticket === generation) {
+          const filter = route().starred ? "starred" : route().searchFilter;
+          if (active()?.id === saved.id && previousIndex >= 0 &&
+            ((filter === "starred" && !saved.isStarred) || (filter === "read_later" && !saved.isReadLater))) {
+            removedIndex.set(previousIndex);
+          }
+          articles.set(result.articles);
+          total.set(result.total);
+          page = 1;
+        }
       }
     } catch (cause) { failed(cause, "文章状态保存失败"); }
     finally { savingStar = false; }
@@ -263,6 +277,17 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     const ticket = generation;
     const id = route().article;
     let index = articles().findIndex(row => row.id === id);
+    const removed = removedIndex();
+    if (id && index < 0 && removed !== null) {
+      const next = delta > 0 ? removed : removed - 1;
+      while (next >= articles().length && next < total()) {
+        const before = articles().length;
+        await more();
+        if (ticket !== generation || before === articles().length) return;
+      }
+      if (articles()[next]) open(articles()[next].id);
+      return;
+    }
     // A deep link can open an article beyond the currently loaded page.
     while (id && index < 0 && articles().length < total()) {
       const before = articles().length;
@@ -345,12 +370,13 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
         <View style={{ flex: 1, gap: 12, padding: wide() ? 28 : 2, backgroundColor: colorScheme() === "dark" ? "#1b1c1e" : "#ffffff", borderRadius: 12 }}>
           <Each of={active() ? [active()!] : []} key={item => item.id + ":" + (item.content ?? "")}>{item =>
             <Reader renderDocument={renderBody=><ArticleDocument hideTools={!readerTools()} article={item()} renderBody={renderBody}/>} navigation={{
-              next: articles().findIndex(a => a.id === item().id) < total() - 1 ? () => { void step(1); } : undefined,
+              next: (removedIndex() ?? (articles().findIndex(a => a.id === item().id) + 1)) < total() ? () => { void step(1); } : undefined,
               toolsVisible: readerTools(), toggleTools: () => readerTools.set(!readerTools()),
             }} onRef={ref=>{detailFocus=ref; if (pendingDetailFocus === item().id) { pendingDetailFocus=""; ref.focus(); }}} feed={feeds().find(f=>f.id===item().feedId)} onAutoExtract={autoExtract} article={item()} onStar={()=>flag("isStarred")} onRead={()=>flag("isRead")} onLater={()=>flag("isReadLater")} onOriginal={original} onExtract={extract} onBack={() => list()} onProgress={saveProgress} registerFlush={flush => { flushReader = flush; }} />
           }</Each>
           <If when={!active()}>
             <Text style={{ color: foreground() }}>{loading() ? "正在加载…" : route().article ? "无法打开文章" : "选择文章开始阅读"}</Text>
+            <If when={!!route().article && !loading()}><Action label="重试" onPress={() => { void show(route(), true); }} /></If>
             <If when={!!route().article}><Action label="返回列表" onPress={() => list()} /></If>
           </If>
         </View>
