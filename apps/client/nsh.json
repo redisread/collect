@@ -1,0 +1,5 @@
+{
+  "name": "Collect",
+  "id": "com.collect.reader",
+  "entry": "App.tsx"
+}
