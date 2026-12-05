@@ -16,6 +16,9 @@ async function get(path) {
 const html = await (await get('/')).text();
 assert.equal(html, await readFile(new URL('index.html', assets), 'utf8'));
 const doc = new JSDOM(html).window.document;
+assert.equal(doc.querySelector('link[rel="apple-touch-icon"]')?.getAttribute('href'), '/icons/apple-touch-icon.png');
+assert.equal(doc.querySelector('meta[name="apple-mobile-web-app-title"]')?.content, 'Collect');
+assert.equal(doc.querySelector('meta[name="apple-mobile-web-app-capable"]')?.content, 'yes');
 const app = JSON.parse(doc.querySelector('#nsh-app').textContent);
 const references = new Set([app.wasm, app.code, app.runtime, ...Object.values(app.chunks),
   ...Array.from(doc.querySelectorAll('script[src],link[href]'), el => el.getAttribute('src') ?? el.getAttribute('href'))]);
