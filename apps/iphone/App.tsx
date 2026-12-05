@@ -302,6 +302,33 @@ function App() {
           </View>
         </Scroll>
       </If>
+      <If when={!!selected()}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
+          <Action
+            label={toolsVisible() ? "收起阅读操作" : "更多阅读操作"}
+            onPress={() => toolsVisible.set(!toolsVisible())}
+          />
+          <If when={toolsVisible()}>
+            <Action
+              label="分享"
+              onPress={() => nativeAction("shareArticle", selected()!.id)}
+            />
+          </If>
+          <If
+            when={
+              navigation.indexOf(selected()!.id) >= 0 &&
+              navigation.indexOf(selected()!.id) < navigation.length - 1
+            }
+          >
+            <Action
+              label="下一篇"
+              onPress={() =>
+                open(navigation[navigation.indexOf(selected()!.id) + 1])
+              }
+            />
+          </If>
+        </View>
+      </If>
       <Each
         of={selected() ? [{ ...selected()!, revision: documentVersion() }] : []}
         key={(a) => a.id + ":" + a.revision}
@@ -344,33 +371,6 @@ function App() {
           />
         )}
       </Each>
-      <If when={!!selected()}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
-          <Action
-            label={toolsVisible() ? "收起阅读操作" : "更多阅读操作"}
-            onPress={() => toolsVisible.set(!toolsVisible())}
-          />
-          <If when={toolsVisible()}>
-            <Action
-              label="分享"
-              onPress={() => nativeAction("shareArticle", selected()!.id)}
-            />
-          </If>
-          <If
-            when={
-              navigation.indexOf(selected()!.id) >= 0 &&
-              navigation.indexOf(selected()!.id) < navigation.length - 1
-            }
-          >
-            <Action
-              label="下一篇"
-              onPress={() =>
-                open(navigation[navigation.indexOf(selected()!.id) + 1])
-              }
-            />
-          </If>
-        </View>
-      </If>
     </View>
   );
 }
