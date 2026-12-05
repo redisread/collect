@@ -1,6 +1,7 @@
 import { colorScheme } from "nsh";
 import { cleanup, computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Input, TextView, type TextViewSelectionEvent } from "nsh/base";
+import { translateArticle } from "./translation";
 import { Action } from "./Action";
 import { api, type Annotation, type Article, type TextAnchor } from "./api";
 import { anchorOf, escapedHtml, selectionResolver, markedDocument } from "./marks";
@@ -12,6 +13,7 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
   const note = signal("");
   const compose = signal(false);
   const busy = signal(false);
+  const progress = signal("");
   const translating = signal(false);
   const bilingual = signal(false);
   const translation = signal<{ bilingualHtml: string; targetLang: string } | null>(null);
@@ -77,7 +79,8 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
     if (translation()) { bilingual.set(true); return; }
     translating.set(true);
     try {
-      const result = await api.translate(articleId, html());
+      const result = await translateArticle(articleId, html(), () => alive, (done,total) => progress.set(done + "/" + total));
+      if (!result) return;
       if (!result.bilingualHtml) throw new Error("empty translation");
       if (alive) {
         // The Worker adds translation-text spans. NSH needs an explicit break in place of the Web stylesheet.
@@ -86,13 +89,13 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
         ) });
         if (!selection() && !compose()) bilingual.set(true);
       }
-    } catch { if (alive) message.set("翻译失败，请重试"); }
+    } catch (e) { if (alive) message.set(e instanceof Error ? e.message : "翻译失败，请重试"); }
     finally { if (alive) translating.set(false); }
   }
 
   return <View style={{ gap: 6, flex: 1 }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-      <Action label={translating() ? "正在翻译…" : bilingual() ? "查看原文" : "双语阅读"} onPress={toggleTranslation} />
+      <Action label={translating() ? "正在翻译 " + progress() : bilingual() ? "查看原文" : progress() && !translation() ? "继续翻译" : "双语阅读"} onPress={toggleTranslation} />
       <Action label={(panel() ? "收起标注" : "标注") + "（" + items().length + "）"} onPress={() => panel.set(!panel())} />
     </View>
     <If when={listError()}><Action label="重新加载标注" onPress={load} /></If>

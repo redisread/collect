@@ -54,13 +54,13 @@ async function request<T>(path: string, method = "GET", data?: object, keepalive
   return await response.json() as T;
 }
 
-async function data<T>(path: string, method = "GET", payload?: object, keepalive = false, account?: string) {
+export async function data<T>(path: string, method = "GET", payload?: object, keepalive = false, account?: string) {
   const result = await request<{success: boolean; data: T}>(path, method, payload, keepalive, account);
   if (!result.success) throw new Error("请求失败");
   return result.data;
 }
 
-export interface Preferences { articleSortOrder: "asc" | "desc"; articleRetentionDays: number }
+export interface Preferences { articleSortOrder: "asc" | "desc"; articleRetentionDays: number; translationTargetLanguage: string }
 export interface Profile { id: string; name: string; email: string; image: string | null }
 export interface RetentionPreview { days: number; previousDays: number; count: number }
 

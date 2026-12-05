@@ -2,12 +2,13 @@ import { cleanup, Image, Scroll, signal, Text, UrlScheme, View } from "nsh";
 import { Input } from "nsh/base";
 import { Action } from "./Action";
 import { AvatarCrop } from "./AvatarCrop";
+import { TranslationSettings } from "./TranslationSettings";
 import { Choice } from "./Choice";
 import { api, RequestError, type Preferences, type Profile, type RetentionPreview } from "./api";
 import { appearance, saveAppearance } from "./appearance";
 
 export function Settings(props: { onBack: () => void; onExpired: () => void }) {
-  const section = signal<"reading" | "profile">("reading");
+  const section = signal<"reading" | "profile" | "translation">("reading");
   const preferences = signal<Preferences | null>(null);
   const profile = signal<Profile | null>(null);
   const name = signal("");
@@ -75,6 +76,7 @@ export function Settings(props: { onBack: () => void; onExpired: () => void }) {
       <If when={!!preferences() && !!profile()}>
         <View style={{ flexDirection: "row", gap: 6 }}>
           <Action label="阅读设置" onPress={() => { if (!busy()) { crop.set(false); png.set(""); section.set("reading"); } }} />
+          <Action label="翻译设置与历史" onPress={() => { if (!busy()) { crop.set(false); png.set(""); section.set("translation"); } }} />
           <Action label="个人资料" onPress={() => { if (!busy()) section.set("profile"); }} />
         </View>
         <If when={section() === "reading"}><Choice accessibilityLabel="外观" value={appearance()} items={[{value:"system",title:"跟随系统"},{value:"light",title:"浅色"},{value:"dark",title:"深色"}]}
@@ -91,6 +93,7 @@ export function Settings(props: { onBack: () => void; onExpired: () => void }) {
         <If when={!!preview()}><Text>预计立即清理 {preview()?.count} 篇文章。确认缩短为 {preview()?.days} 天？</Text>
           <Action label="确认并保存" onPress={() => retain(true)} /><Action label="取消缩短" onPress={() => { if (!busy()) { preview.set(null); days.set(preferences()!.articleRetentionDays); } }} /></If>
         </If>
+        <If when={section() === "translation"}><TranslationSettings account={profile()!.id} onExpired={props.onExpired} /></If>
         <If when={section() === "profile"}><Text>{profile()?.email}</Text>
         <Input accessibilityLabel="显示名称" value={name()} maxLength={40} readonly={busy()} onChange={({value}) => name.set(value)} style={{ height:44, padding:8 }} />
         <If when={!!name().trim() && name().trim() !== profile()?.name}><Action label="保存名称" onPress={() => run(async () => {
