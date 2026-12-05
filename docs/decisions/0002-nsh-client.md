@@ -18,6 +18,10 @@ bash scripts/preview-nsh-web.sh "$output/Collect"
 
 在另一个终端从仓库根目录运行 `node scripts/seed-nsh-preview.mjs`，使用与预览服务相同的 `PORT`。脚本通过本地注册入口创建唯一测试账号，在预览库填入两条订阅，各含一篇已有提取正文的文章。用它输出的邮箱和固定测试密码 `local-collect-preview` 登录，先确认「全部文章」包含「验收文章」和「对照文章」，再选择「验收订阅」，应仅列出「验收文章」。打开后应看到「这是提取后的全文。」。在正文页点「收藏」后刷新，按钮应显示「取消收藏」；取消后再刷新，按钮应恢复为「收藏」。这里验证的是已提取正文的展示，抓取外部网页属于服务端的另一条流程。
 
+## 统一 Worker 发布候选
+
+运行 `pnpm --filter frontend build:nsh`，再从 `frontend` 运行 `pnpm exec wrangler deploy --dry-run`。生成的 Worker 配置指向 `dist/client` 中的完整 NSH Web 包，保留同源 API、队列、Cron 与公共资源响应头。构建使用 NSH 0.8.1，默认按平台下载并校验官方 CLI 和 Web 运行时；本地可用 `NSH_BIN` 显式选择已安装的同版本工具链。生产 Workers Builds 仍由 `frontend` 的 `build` 命令控制。
+
 ## 移动端
 
 iPhone 接入共享阅读界面时，保留安全会话、离线写入及重放、图片缓存和 Widget 行为，见[原生设计](../ios-native-design.md)和[增量同步](../ios-incremental-sync.md)。项目尚未正式发布，迁移工作量以产品行为和现有测试数据为准。Android 使用同一套阅读与订阅规则，并按平台验证登录、离线、返回和重启恢复。

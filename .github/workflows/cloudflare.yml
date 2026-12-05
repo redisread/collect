@@ -45,3 +45,15 @@ jobs:
         run: pnpm --filter frontend build
       - name: Validate Wrangler deployment bundle
         run: pnpm --filter frontend exec wrangler deploy --dry-run
+      - name: Validate NSH Web assets with the unified Worker
+        run: |
+          bash scripts/build-nsh-worker-assets.sh
+          pnpm --filter frontend exec wrangler deploy --dry-run
+      - name: Exercise the packaged NSH entry and compatibility pages
+        working-directory: frontend
+        run: |
+          pnpm exec wrangler dev --local --ip 127.0.0.1 --port 8793 --config dist/server/wrangler.json > "$RUNNER_TEMP/collect-nsh-worker.log" 2>&1 &
+          worker_pid=$!
+          trap 'kill "$worker_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry-connrefused --retry 15 --retry-delay 1 --max-time 3 http://127.0.0.1:8793/api/health >/dev/null || { cat "$RUNNER_TEMP/collect-nsh-worker.log"; exit 1; }
+          node scripts/check-nsh-worker.mjs http://127.0.0.1:8793
