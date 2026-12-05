@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   paired:
-    if: github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'diag/compact-ios-runner-pairs'
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'diag/compact-ios-runner-pairs'
     runs-on: macos-26
     timeout-minutes: 50
     strategy:
