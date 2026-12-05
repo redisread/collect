@@ -1,10 +1,11 @@
 import { foreground } from "./appearance";
-import { cleanup, keymap, Scroll, signal, Storage, Text, UrlScheme, View, windowSize } from "nsh";
+import { cleanup, keymap, Scroll, signal, colorScheme, Storage, Text, UrlScheme, View, windowSize } from "nsh";
 import { api, type Article, type Feed, type Folder, type SmartGroup, RequestError } from "./api";
 import { ArticleRow } from "./ArticleRow";
 import { openUrl, PanResponder, type ViewRef } from "nsh";
 import { Action } from "./Action";
 import { SearchForm } from "./SearchForm";
+import { translateInBrowser } from "../../frontend/src/lib/translate-browser";
 import { ArticleDocument } from "./ArticleDocument";
 import { Reader } from "./Reader";
 import { readRoute, writeRoute, type Route } from "./navigation";
@@ -14,6 +15,10 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   const feeds = signal<Feed[]>([]);
   const groups = signal<SmartGroup[]>([]);
   const searching = signal(false);
+  const menu = signal(false);
+  const readerTools = signal(false);
+  let returnFocus = "";
+  const removedIndex = signal<number | null>(null);
   const folders = signal<Folder[]>([]);
   const articles = signal<Article[]>([]);
   const active = signal<Article | null>(null);
@@ -97,6 +102,12 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   }
 
   async function show(target: Route, refresh = false) {
+    if (route().article && !target.article && !target.subscriptions) returnFocus = route().article;
+    if (target.article !== route().article) {
+      readerTools.set(false);
+      removedIndex.set(null);
+    }
+    menu.set(false);
     const returningToUnread = !!route().article && !target.article && target.searchFilter === "unread";
     const ticket = ++generation;
     if (pendingDetailFocus !== target.article) pendingDetailFocus = "";
@@ -145,7 +156,16 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
         go({ ...target, article: "" }, true);
       } else if (ticket === generation) failed(cause, "加载失败，请刷新重试");
     } finally {
-      if (ticket === generation) loading.set(false);
+      if (ticket === generation) {
+        loading.set(false);
+        if (returnFocus && !target.article && !target.subscriptions) {
+          const id = articles().some(item => item.id === returnFocus) ? returnFocus : articles()[0]?.id;
+          returnFocus = "";
+          if (id) setTimeout(() => {
+            if (alive && generation === ticket && !route().article) rowFocus.get(id)?.focus();
+          }, 0);
+        }
+      }
     }
   }
 
@@ -159,7 +179,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   function list(feed?: string, starred = false) {
     go(feed === undefined ? { ...route(), article: "", subscriptions: false } : { feed, starred, article: "", subscriptions: false });
   }
-  function open(id: string) { go({ ...route(), article: id, subscriptions: false }); }
+  function open(id: string) { pendingDetailFocus = id; go({ ...route(), article: id, subscriptions: false }); }
 
   async function more() {
     if (loading()) return;
@@ -186,8 +206,20 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       articles.update(rows => rows.map(row => row.id === saved.id ? saved : row));
       if (route().starred || route().searchFilter) {
         const ticket = generation;
+        const previousIndex = articles().findIndex(row => row.id === saved.id);
         const result = await api.list(route(), 1);
-        if (ticket === generation) { articles.set(result.articles); total.set(result.total); page = 1; }
+        if (ticket === generation) {
+          const filter = route().starred ? "starred" : route().searchFilter;
+          if (active()?.id === saved.id) {
+            const removed = (filter === "starred" && !saved.isStarred) ||
+              (filter === "read_later" && !saved.isReadLater);
+            if (!removed) removedIndex.set(null);
+            else if (previousIndex >= 0) removedIndex.set(previousIndex);
+          }
+          articles.set(result.articles);
+          total.set(result.total);
+          page = 1;
+        }
       }
     } catch (cause) { failed(cause, "文章状态保存失败"); }
     finally { savingStar = false; }
@@ -248,6 +280,17 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     const ticket = generation;
     const id = route().article;
     let index = articles().findIndex(row => row.id === id);
+    const removed = removedIndex();
+    if (id && index < 0 && removed !== null) {
+      const next = delta > 0 ? removed : removed - 1;
+      while (next >= articles().length && next < total()) {
+        const before = articles().length;
+        await more();
+        if (ticket !== generation || before === articles().length) return;
+      }
+      if (articles()[next]) open(articles()[next].id);
+      return;
+    }
     // A deep link can open an article beyond the currently loaded page.
     while (id && index < 0 && articles().length < total()) {
       const before = articles().length;
@@ -272,22 +315,27 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     ["1",()=>column(1)], ["2",()=>column(2)], ["3",()=>column(3)],
   ] as const) cleanup(keymap.bind(key, () => { if (!searching()) void action(); }));
   cleanup(keymap.bind("/", () => searching.set(true)));
-  cleanup(keymap.bind("escape", () => help() ? help.set(false) : searching() ? searching.set(false) : list()));
+  cleanup(keymap.bind("escape", () => menu() ? menu.set(false) : readerTools() ? readerTools.set(false) : help() ? help.set(false) : searching() ? searching.set(false) : list()));
   cleanup(() => { alive = false; generation++; });
   void refresh();
 
   return <View style={{ flex: 1, gap: 8 }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+      <If when={wide() || !route().article}>
       <Action label="搜索文章" onPress={() => searching.set(!searching())} />
+      <If when={!wide() && !route().subscriptions && !route().article}>
+        <Action label="选择订阅" onPress={() => go({ ...route(), article: "", subscriptions: true })} />
+      </If>
+      <Action label="更多选项" onPress={() => menu.set(!menu())} />
+      </If>
+    </View>
+    <If when={menu()}><View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       <Action label="快捷键" onPress={()=>help.set(!help())} />
       <Action label="刷新" onPress={refresh} />
       <Action label="管理订阅" onPress={async () => { flushReader?.(); await writes; props.onManage(); }} />
       <Action label="个人设置" onPress={async () => { flushReader?.(); await writes; props.onSettings(); }} />
       <Action label="退出登录" onPress={async () => { flushReader?.(); await writes; props.onLogout(); }} />
-      <If when={!wide() && !route().subscriptions && !route().article}>
-        <Action label="选择订阅" onPress={() => go({ ...route(), article: "", subscriptions: true })} />
-      </If>
-    </View>
+    </View></If>
     <If when={help()}><Text style={{ color: foreground() }}>J / K 上下篇，^ / $ 第一篇或末篇，gg / G 正文顶部或底部，M 已读，S 收藏，L 稍后读，O 原文，E 提取，T 翻译，V 切换原文、译文和双语，R 刷新，/ 搜索，1 / 2 / 3 切换栏，Esc 返回，? 帮助。</Text></If>
     <If when={searching()}><SearchForm route={route()} feeds={feeds()} folders={folders()} onSearch={next => {
       searching.set(false); go(next);
@@ -295,8 +343,8 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     <If when={!!error()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">{error()}</Text></If>
     <View style={{ flex: 1, flexDirection: "row", gap: 10 }}>
       <If when={wide() || route().subscriptions}>
-        <View style={{ width: wide() ? 186 : "100%", gap: 8 }}>
-          <Text style={{ color: foreground(), fontWeight: "bold" }}>订阅</Text>
+        <View style={{ width: wide() ? 180 : "100%", gap: 12 }}>
+          <Text style={{ color: foreground(), fontSize: 19, fontWeight: "bold" }}>订阅</Text>
           <Scroll style={{ flex: 1 }}><View style={{ gap: 6 }}>
             <Action onRef={ref=>{sidebarFocus=ref;}} label="全部文章" onPress={() => list("", false)} />
             <Action label="稍后读" onPress={()=>go({feed:"",article:"",subscriptions:false,searchFilter:"read_later"})} />
@@ -313,21 +361,25 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       </If>
       <If when={wide() || (!route().article && !route().subscriptions)}>
         <View style={{ width: wide() ? Math.min(330, windowSize().width * 0.27) : "100%", gap: 8 }}>
-          <Text style={{ color: foreground(), fontWeight: "bold" }}>{route().query ? "搜索：" + route().query : route().group ? groups().find(g => g.id === route().group)?.name ?? "智能分组" : route().searchFilter === "read_later" ? "稍后读" : route().starred ? "我的收藏" : feeds().find(f => f.id === route().feed)?.title ?? "全部文章"}</Text>
+          <Text style={{ color: foreground(), fontSize: 21, fontWeight: "bold" }}>{route().query ? "搜索：" + route().query : route().group ? groups().find(g => g.id === route().group)?.name ?? "智能分组" : route().searchFilter === "read_later" ? "稍后读" : route().starred ? "我的收藏" : feeds().find(f => f.id === route().feed)?.title ?? "全部文章"}</Text>
           <Scroll style={{ flex: 1 }}><View style={{ gap: 6 }}>
             <If when={!loading() && !error() && !articles().length}><Text style={{ color: foreground() }}>暂无文章</Text></If>
-            <Each of={articles()}>{row => <ArticleRow onRef={ref=>rowFocus.set(row().id,ref)} article={row()} onFlag={field=>flag(field,row())} onOpen={() => open(row().id)} />}</Each>
+            <Each of={articles()}>{row => <ArticleRow selected={route().article === row().id} source={feeds().find(f => f.id === row().feedId)?.title} onRef={ref => rowFocus.set(row().id, ref)} article={row()} onFlag={field=>flag(field,row())} onOpen={() => open(row().id)} />}</Each>
             <If when={articles().length < total()}><Action label="加载更多" onPress={more} /></If>
           </View></Scroll>
         </View>
       </If>
       <If when={wide() || !!route().article}>
-        <View style={{ flex: 1, gap: 8 }}>
+        <View style={{ flex: 1, gap: 12, padding: wide() ? 28 : 2, backgroundColor: colorScheme() === "dark" ? "#1b1c1e" : "#ffffff", borderRadius: 12 }}>
           <Each of={active() ? [active()!] : []} key={item => item.id + ":" + (item.content ?? "")}>{item =>
-            <Reader renderDocument={renderBody=><ArticleDocument article={item()} renderBody={renderBody}/>} onRef={ref=>{detailFocus=ref; if (pendingDetailFocus === item().id) { pendingDetailFocus=""; ref.focus(); }}} feed={feeds().find(f=>f.id===item().feedId)} onAutoExtract={autoExtract} article={item()} onStar={()=>flag("isStarred")} onRead={()=>flag("isRead")} onLater={()=>flag("isReadLater")} onOriginal={original} onExtract={extract} onBack={() => list()} onProgress={saveProgress} registerFlush={flush => { flushReader = flush; }} />
+            <Reader renderDocument={renderBody=><ArticleDocument browserTranslate={translateInBrowser} hideTools={!readerTools()} article={item()} renderBody={renderBody}/>} navigation={{
+              next: (removedIndex() ?? (articles().findIndex(a => a.id === item().id) + 1)) < total() ? () => { void step(1); } : undefined,
+              toolsVisible: readerTools(), toggleTools: () => readerTools.set(!readerTools()),
+            }} onRef={ref=>{detailFocus=ref; if (pendingDetailFocus === item().id) { pendingDetailFocus=""; ref.focus(); }}} feed={feeds().find(f=>f.id===item().feedId)} onAutoExtract={autoExtract} article={item()} onStar={()=>flag("isStarred")} onRead={()=>flag("isRead")} onLater={()=>flag("isReadLater")} onOriginal={original} onExtract={extract} onBack={() => list()} onProgress={saveProgress} registerFlush={flush => { flushReader = flush; }} />
           }</Each>
           <If when={!active()}>
             <Text style={{ color: foreground() }}>{loading() ? "正在加载…" : route().article ? "无法打开文章" : "选择文章开始阅读"}</Text>
+            <If when={!!route().article && !loading()}><Action label="重试" onPress={() => { void show(route(), true); }} /></If>
             <If when={!!route().article}><Action label="返回列表" onPress={() => list()} /></If>
           </If>
         </View>

@@ -177,28 +177,13 @@ struct ReaderArticleView: View {
     Task { await store.uploadPending() }
   }
   private func translate() {
-    guard operation == nil, let session = store.session, let record = store.records[articleID],
-      let content = record.bodyHTML
-    else { return }
-    let language = store.language
+    guard operation == nil else { return }
     message = nil
     operation = .translation
     Task {
       defer { operation = nil }
       do {
-        let body = try JSONEncoder().encode([
-          "articleId": articleID, "content": content, "targetLang": language,
-        ])
-        let result: TranslationResponse = try await store.api.request(
-          "/api/translate", method: "POST", token: session.token, body: body)
-        guard store.session?.token == session.token, store.records[articleID] === record,
-          record.bodyHTML == content,
-          store.language == language
-        else { return }
-        record.translatedHTML = result.translatedHtml
-        record.bilingualHTML = result.bilingualHtml
-        record.translationLanguage = language
-        try store.container.mainContext.save()
+        _ = try await store.translateArticle(articleID)
         mode = 1
         message = "翻译完成"
       } catch { message = error.localizedDescription }

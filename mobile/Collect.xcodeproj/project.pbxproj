@@ -63,6 +63,7 @@
 		C06F93B2F8B1352937B61A69 /* ReaderBundle in Resources */ = {isa = PBXBuildFile; fileRef = A9830DD12E58E793DDABC78F /* ReaderBundle */; };
 		C1737ABC2E0B77B116BCAF05 /* MoonParticles.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0FBC6DDA3F51D5EDE9F8ACC /* MoonParticles.swift */; };
 		C306228ABF1CE51104CA7616 /* ReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79D1D983118532B6EF7735A2 /* ReaderView.swift */; };
+		CACC64B84F7928F6724BB4E8 /* ReaderServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 542F3432FBEF398657F7A386 /* ReaderServices.swift */; };
 		CB37DFBFC22BB8AD6AC19E49 /* CollectUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F929854FBC714804BD8ADE09 /* CollectUITests.swift */; };
 		CF1C1D272C51290B93EFD617 /* SubscriptionManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA527541A6F957211E134919 /* SubscriptionManagementView.swift */; };
 		CFD15D12096973C52167385B /* PendingChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F3DB725852C8CDD8AE29756 /* PendingChange.swift */; };
@@ -145,6 +146,7 @@
 		4A4834EA86A33E168F1BDD46 /* ReaderGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderGeometry.swift; sourceTree = "<group>"; };
 		4BC08766849252034F12D5C4 /* ReaderTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderTimeline.swift; sourceTree = "<group>"; };
 		517D5B818637AD8ACA522B80 /* PreviewTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewTransport.swift; sourceTree = "<group>"; };
+		542F3432FBEF398657F7A386 /* ReaderServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderServices.swift; sourceTree = "<group>"; };
 		56D39C9A3A474CA658F55607 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		56EBBC20EF8A55D8883254AD /* SubscriptionManagementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubscriptionManagementTests.swift; sourceTree = "<group>"; };
 		58E00AEF50C3B371276AC1B1 /* AuthenticationResponse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthenticationResponse.swift; sourceTree = "<group>"; };
@@ -242,6 +244,7 @@
 				9FB41C7482A67C6705DA53B3 /* LibraryStore.swift */,
 				5C10C8ECA536F3D35CC28169 /* NshReaderScreen.swift */,
 				517D5B818637AD8ACA522B80 /* PreviewTransport.swift */,
+				542F3432FBEF398657F7A386 /* ReaderServices.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -644,6 +647,7 @@
 				1A4177A0A12E88FF308663B3 /* ReaderOperation.swift in Sources */,
 				AFD7153089AED211973BB503 /* ReaderPreferences.swift in Sources */,
 				5A13FDCCB63503871CF9E9B0 /* ReaderSelection.swift in Sources */,
+				CACC64B84F7928F6724BB4E8 /* ReaderServices.swift in Sources */,
 				C306228ABF1CE51104CA7616 /* ReaderView.swift in Sources */,
 				4A2E6B6B58DB40749D3AD71C /* RetentionSettingsView.swift in Sources */,
 				EEB3F70DCB5C0DA95833BD6F /* SavedSession.swift in Sources */,

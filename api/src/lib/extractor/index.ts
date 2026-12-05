@@ -91,7 +91,7 @@ async function fetchAndExtract(url: string): Promise<ExtractedContent> {
   const { document } = parseHTML(html);
 
   // 使用 Readability 提取正文
-  const reader = new Readability(document as Document, {
+  const reader = new Readability(document, {
     // Readability 选项
     charThreshold: 100, // 最小字符阈值
   });

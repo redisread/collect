@@ -1,14 +1,20 @@
 import { foreground, inputColors } from "./appearance";
 import { colorScheme } from "nsh";
-import { keymap, cleanup, computed, Scroll, signal, Text, View, type JSX } from "nsh";
+import { keymap, cleanup, computed, effect, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Input, TextView, type TextViewSelectionEvent } from "nsh/base";
-import { translateInBrowser } from "../../frontend/src/lib/translate-browser";
+import type { translateInBrowser } from "../../frontend/src/lib/translate-browser";
 import { translateArticle, type Output } from "./translation";
 import { Action } from "./Action";
 import { api, data, type Annotation, type Article, type TextAnchor } from "./api";
 import { anchorOf, escapedHtml, selectionResolver, markedDocument } from "./marks";
 
-export function ArticleDocument(props: { article: Article; renderBody: (body: JSX.Element) => JSX.Element }) {
+export interface DocumentServices {
+  annotations: typeof api.annotations;
+  createAnnotation: typeof api.createAnnotation;
+  deleteAnnotation: typeof api.deleteAnnotation;
+  translate: (articleId: string) => Promise<Output>;
+}
+export function ArticleDocument(props: { browserTranslate?: typeof translateInBrowser; services?: DocumentServices; initialTranslation?: Output; showTools?: boolean; hideTools?: boolean; article: Article; renderBody: (body: JSX.Element) => JSX.Element }) {
   const items = signal<Annotation[]>([]);
   const selection = signal<TextAnchor | null>(null);
   const panel = signal(false);
@@ -19,7 +25,14 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
   const pausing = signal(false);
   const translating = signal(false);
   const view = signal<"original" | "both" | "translated">("original");
+  function displayTranslation(value: Output) {
+    return { ...value, bilingualHtml: value.bilingualHtml.replaceAll('<span class="translation-text"', '<br><span class="translation-text"') };
+  }
   const translation = signal<Output | null>(null);
+  effect(() => {
+    const cached = props.initialTranslation;
+    if (cached) translation.set(displayTranslation(cached));
+  });
   const extracted = signal("");
   const fallback = signal<{account: string; language: string} | null>(null);
   const summaryAllowed = signal(false);
@@ -28,6 +41,7 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
   const listError = signal(false);
   let alive = true;
   cleanup(() => { alive = false; controller?.abort(); });
+  const annotations = props.services ?? api;
   const articleId = props.article.id;
   const html = computed(() => extracted() || props.article.content || escapedHtml(props.article.contentText || props.article.summary || "暂无正文"));
   const source = () => view() === "original" ? "original" : (view() === "translated" ? "translated:" : "") + translation()!.targetLang;
@@ -39,7 +53,7 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
   async function load() {
     if (busy()) return;
     busy.set(true);
-    try { const rows = await api.annotations(articleId); if (alive) { items.set(rows); listError.set(false); } }
+    try { const rows = await annotations.annotations(articleId); if (alive) { items.set(rows); listError.set(false); } }
     catch { if (alive) listError.set(true); }
     finally { if (alive) busy.set(false); }
   }
@@ -65,7 +79,7 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
     busy.set(true);
     message.set("");
     try {
-      const saved = await api.createAnnotation(articleId, type, type === "note" ? note().trim() : range.text, range);
+      const saved = await annotations.createAnnotation(articleId, type, type === "note" ? note().trim() : range.text, range);
       if (alive) { items.update(rows => [...rows, saved]); resetSelection(); }
     } catch { if (alive) message.set("标注保存失败，请重试"); }
     finally { if (alive) busy.set(false); }
@@ -74,7 +88,7 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
   async function remove(id: string) {
     if (busy()) return;
     busy.set(true); message.set("");
-    try { await api.deleteAnnotation(id); if (alive) items.update(rows => rows.filter(row => row.id !== id)); }
+    try { await annotations.deleteAnnotation(id); if (alive) items.update(rows => rows.filter(row => row.id !== id)); }
     catch { if (alive) message.set("删除失败，请重试"); }
     finally { if (alive) busy.set(false); }
   }
@@ -93,7 +107,7 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
     controller = request;
     const current = () => alive && !request.signal.aborted;
     try {
-      if (!props.article.content && !props.article.contentText && !extracted() && !summary && !browser) {
+      if (!props.article.content && !props.article.contentText && !extracted() && !summary && !browser && !props.services) {
         try {
           const item = await api.extract(articleId);
           if (!current()) return;
@@ -106,8 +120,9 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
       }
       let result: Output | null;
       const retry = fallback();
-      if (browser && retry) {
-        const value = await translateInBrowser(html(), retry.language, request.signal);
+      if (props.services) { result = await props.services.translate(articleId); }
+      else if (browser && retry && props.browserTranslate) {
+        const value = await props.browserTranslate(html(), retry.language, request.signal);
         if (!current()) return;
         result = value;
         await data("translations/history","POST",{articleId,targetLang:retry.language,sourceLang:value.detectedLang},false,retry.account);
@@ -118,9 +133,7 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
       }
       if (!current() || !result) return;
       if (!result.bilingualHtml) throw new Error("没有可显示的译文");
-      translation.set({ ...result, bilingualHtml: result.bilingualHtml.replaceAll(
-        '<span class="translation-text"', '<br><span class="translation-text"',
-      ) });
+      translation.set(displayTranslation(result));
       fallback.set(null); summaryAllowed.set(false);
       if (!selection() && !compose()) view.set("both");
     } catch (error) { if (current()) message.set(error instanceof Error ? error.message : "翻译失败，请重试"); }
@@ -129,7 +142,7 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
 
   cleanup(keymap.bind("t", () => toggleTranslation()));
   cleanup(keymap.bind("v", () => switchView(view() === "original" ? "translated" : view() === "translated" ? "both" : "original")));
-  return <View style={{ gap: 6, flex: 1 }}>
+  function tools() { return <View style={{gap:6}}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       <Action label={translating() ? "正在翻译 " + progress() : view() !== "original" ? "查看原文" : progress() && !translation() ? "继续翻译" : "双语阅读"} onPress={()=>toggleTranslation()} />
       <If when={translating() && !!progress()}><Action label={pausing() ? "正在保存已开始的段落…" : "暂停翻译"} onPress={() => { pausing.set(true); controller?.abort(); }} /></If>
@@ -150,7 +163,16 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
       </View>}</Each>
       </View></Scroll>
     </If>
-    {props.renderBody(<TextView styles={{root:{color:foreground()}}} document={marked()} selectable onSelectionChange={selected} />)}
+  </View>; }
+  function body() {
+    return props.renderBody(<TextView styles={{root:{color:foreground()}}} document={marked()} selectable onSelectionChange={selected} />);
+  }
+  return <View style={{ gap: 6, flex: 1 }}>
+    <If when={props.showTools === undefined && !props.hideTools}>{tools()}</If>
+    <If when={props.showTools === true} else={body()}>
+      <Scroll style={{flex:1}}>{tools()}</Scroll>
+    </If>
+
     <If when={!!selection()}>
       <View style={{ position: "absolute", bottom: 4, left: 4, right: 4, padding: 10, gap: 4, backgroundColor: colorScheme() === "dark" ? "#272d29" : "#ffffff", borderRadius: 8 }}>
       <Text style={{ color: foreground(), numberOfLines: 2 }}>选中：{selection()?.text}</Text>

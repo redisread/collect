@@ -2,6 +2,8 @@ import SwiftUI
 
 struct AuthenticationView: View {
   @Environment(LibraryStore.self) private var store
+  private enum Field { case name, email, password }
+  @FocusState private var focused: Field?
   @State private var email = ""
   @State private var password = ""
   @State private var name = ""
@@ -16,10 +18,14 @@ struct AuthenticationView: View {
           Text("留一点时间，认真阅读。").foregroundStyle(.secondary)
         }.listRowBackground(Color("ReaderBackground"))
         Section {
-          if registering { TextField("名字", text: $name).textContentType(.name) }
+          if registering {
+            TextField("名字", text: $name).textContentType(.name).focused($focused, equals: .name)
+          }
           TextField("邮箱", text: $email).textContentType(.emailAddress).keyboardType(.emailAddress)
-            .textInputAutocapitalization(.never).autocorrectionDisabled()
+            .focused($focused, equals: .email).textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
           SecureField("密码", text: $password).textContentType(registering ? .newPassword : .password)
+            .focused($focused, equals: .password)
           Button(registering ? "创建账号" : "登录", action: submit)
             .disabled(busy || email.isEmpty || password.isEmpty || (registering && name.isEmpty))
           if busy { ProgressView("正在连接…") }
@@ -34,6 +40,7 @@ struct AuthenticationView: View {
     }
   }
   private func submit() {
+    focused = nil
     busy = true
     Task {
       await store.authenticate(

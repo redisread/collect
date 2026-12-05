@@ -20,7 +20,7 @@ Note: the directory may be named `folio`, but the app/package/product name is `c
 ```text
 api/          Hono API, D1 schema/migrations, auth, feed sync, routes
 apps/client/  NSH Web reader and shared mobile client
-frontend/     Astro Web app, React islands, unified Worker entry/config
+frontend/     Unified Worker entry/config, NSH packaging and public PWA assets
 mobile/       Native iPhone app (SwiftUI + SwiftData), Widget extension
 packages/     shared types/config packages
 .github/      CI and deploy workflows
@@ -30,7 +30,7 @@ packages/     shared types/config packages
 
 - Root: pnpm workspace, Node >= 22.13, pnpm >= 11.24
 - API: Hono, Cloudflare Workers, D1, KV, R2, Drizzle ORM, Better Auth, Vitest
-- Frontend: Astro 7, `@astrojs/cloudflare`, React 19, Tailwind CSS 4, Workers Static Assets
+- Frontend: NSH 0.8.1, Wrangler, Workers Static Assets
 - Mobile: Swift 6.4, SwiftUI, SwiftData, WidgetKit; iPhone with iOS 26+, system/light/dark appearance
 
 ## Commands
@@ -106,13 +106,9 @@ CI:
 
 ## Frontend Rules
 
-- Migrate the shared NSH client in Web, iPhone, Android order. Its local preview and acceptance criteria are in [the NSH client decision](docs/decisions/0002-nsh-client.md). The Astro and SwiftUI rules below apply to the existing clients.
-
-- The default build packages the NSH Web reader with the unified Worker. `pnpm --filter frontend build:astro` builds the legacy Astro client.
-- Keep server-rendered pages in `frontend/src/pages/`; client state belongs in small React components.
-- Global styles are in `frontend/src/styles/global.css`.
+- The NSH client lives in `apps/client/`. For Web packaging, local preview and mobile acceptance criteria, see [the NSH client decision](docs/decisions/0002-nsh-client.md).
 - Browser API clients must use same-origin `/api/*`; do not add a public API base URL or credentialed wildcard CORS.
-- After UI changes, verify desktop and mobile widths and check for hydration warnings.
+- After UI changes, verify desktop and mobile widths and check the browser console.
 
 ## Mobile Rules
 
@@ -144,10 +140,9 @@ Before PR handoff, report exactly which checks ran and which were skipped.
 - Production D1 migrations and direct deployments require user authorization. Automatic deployment triggered by a PR merge follows the authorization in [AGENTS.md](AGENTS.md).
 - Avoid broad refactors while fixing product bugs; prefer small PRs with clear validation.
 - If worktree has unrelated changes, preserve them and mention them in the handoff.
-- When docs conflict with code, inspect `package.json`, Wrangler config, Astro config, and workflows; then update stale docs separately.
+- When docs conflict with code, inspect `package.json`, Wrangler config and workflows; then update stale docs separately.
 
 ## Known Gotchas
 
 - First production cutover requires explicit creation of `collect-feed-sync` and its DLQ plus required secrets on Worker `collect`.
 - There are duplicate-looking migration names (`0000_*`, `0001_*`, `0002_*`). Check `_journal.json` and current D1 state before creating or applying new migrations.
-- The pnpm workspace pins Picomatch 4.x to one version because duplicate CommonJS copies can escape the Cloudflare Vite plugin optimizer and fail inside workerd.

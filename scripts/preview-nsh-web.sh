@@ -27,9 +27,8 @@ try {
   if (error.code !== 'EEXIST') throw error;
 }
 JS
-corepack pnpm --filter frontend build:astro
 cd "$root/frontend"
-config=dist/server/wrangler.json
+config=wrangler.jsonc
 corepack pnpm exec wrangler d1 migrations apply DB --local --config "$config" --persist-to "$state_dir"
 exec corepack pnpm exec wrangler dev --local --ip 127.0.0.1 --port "$port" \
   --config "$config" --assets "$assets" --persist-to "$state_dir" \
