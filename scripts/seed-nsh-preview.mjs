@@ -18,12 +18,13 @@ const response = await fetch(new URL('/api/auth/sign-up/email', origin), {
 });
 if (!response.ok) throw new Error(`Local preview signup returned ${response.status}`);
 // The email and fixture IDs below contain only our generated UUID and fixed literals.
+const readerIdSql = `(SELECT id FROM user WHERE email='${email}')`;
 const sql = `
 INSERT INTO feeds(id,user_id,title,url,feed_url)
-VALUES ('${id}',(SELECT id FROM user WHERE email='${email}'),'验收订阅','https://example.test','https://example.test/rss'),
-       ('other-${id}',(SELECT id FROM user WHERE email='${email}'),'对照订阅','https://example.test','https://example.test/other-rss');
+VALUES ('${id}',${readerIdSql},'验收订阅','https://example.test','https://example.test/rss'),
+       ('other-${id}',${readerIdSql},'对照订阅','https://example.test','https://example.test/other-rss');
 INSERT INTO articles(id,user_id,feed_id,title,url,summary,content,content_text,is_extracted,published_at)
-VALUES ('${id}',(SELECT id FROM user WHERE email='${email}'),'${id}','验收文章','https://example.test/article','摘要示例','<p>这是提取后的全文。</p>','这是提取后的全文。',1,datetime('now')),
-       ('other-${id}',(SELECT id FROM user WHERE email='${email}'),'other-${id}','对照文章','https://example.test/other','对照摘要','<p>对照正文</p>','对照正文',1,datetime('now'));`;
+VALUES ('article-${id}',${readerIdSql},'${id}','验收文章','https://example.test/article','摘要示例','<p>这是提取后的全文。</p>','这是提取后的全文。',1,datetime('now')),
+       ('other-article-${id}',${readerIdSql},'other-${id}','对照文章','https://example.test/other','对照摘要','<p>对照正文</p>','对照正文',1,datetime('now'));`;
 execFileSync('corepack', ['pnpm', 'exec', 'wrangler', 'd1', 'execute', 'DB', '--local', '--config', 'dist/server/wrangler.json', '--persist-to', state, '--command', sql], { cwd: frontend, stdio: 'inherit' });
 console.log(`Open ${origin.origin} and sign in with ${email} using the password in the preview guide.`);
