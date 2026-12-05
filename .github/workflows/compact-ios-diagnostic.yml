@@ -2,7 +2,7 @@ name: Diagnostic only - iPhone first subscription navigation
 on:
   pull_request:
     branches: [main]
-    types: [opened, converted_to_draft]
+    types: [opened, synchronize, converted_to_draft]
     paths: ['.github/workflows/compact-ios-diagnostic.yml', 'scripts/diagnostics/compact-ios-*']
 permissions:
   contents: read
@@ -16,8 +16,8 @@ jobs:
       matrix:
         include:
           - { mode: fresh-ui, first: base, second: candidate }
-          - { mode: after-unit-host, first: candidate, second: base }
-    name: Compare pinned revisions (${{ matrix.mode }})
+          - { mode: fresh-ui, first: candidate, second: base }
+    name: Fresh UI (${{ matrix.first }} then ${{ matrix.second }})
     steps:
       - uses: actions/checkout@v6
         with:

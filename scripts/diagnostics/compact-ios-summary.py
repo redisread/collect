@@ -47,7 +47,47 @@ fingerprint = device['modelName'], device['osVersion'], device['osBuildNumber']
 print('Measured model / runtime / build:', *fingerprint)
 details = json.loads(xc('get test-results test-details', '--test-id', identifier))
 print('Targeted UI result:', details['testResult'], 'in', round(details['durationInSeconds'], 2), 's')
+postcondition = 'Checking existence of `"测试目录 · https://example.com/new.xml"' in ui_log
+print('Final subscription/folder assertion passed:', details['testResult'] == 'Passed' and postcondition)
 if details['testResult'] == 'Failed':
+    # Failure messages can contain fixture values, paths and environment details.
+    # Never echo them, even when the issue doesn't match any of these categories.
+    failures = [f['failureText'] for f in summary.get('testFailures', [])
+                if f.get('testIdentifierString') == identifier]
+    text = '\n'.join(failures)
+    signatures = {
+        'background-assertion timeout': r'timed out while acquiring background assertion',
+        'automation session setup': r'(?:failed|unable|timed out).*?(?:establish|connect|start|set up).*?automation session',
+        'launch completion timeout': r'timed out.*?(?:launch|foreground)|(?:launch|foreground).*?timed out',
+        'launch failure': r'(?:failed|unable) to (?:open|launch)\b|launch failed',
+        'activation failure': r'(?:failed|unable) to activate\b',
+        'launch progress failure': r'(?:failed|unable) to (?:get|receive|obtain) launch progress',
+        'process check-in timeout': r'timed out.*?check[ -]?in',
+        'automation connection lost': r'(?:lost|interrupted|invalidated).*?connection|connection.*?(?:lost|interrupted|invalidated)',
+        'app exited or crashed': r'exited|crashed|no longer running|not running',
+        'failed to terminate': r'(?:failed|unable) to terminate',
+        'UI query timeout': r'timed out while evaluating UI query',
+        'idle or quiescence timeout': r'(?:idle|quiescen).*?timed out|timed out.*?(?:idle|quiescen)',
+        'element missing': r'no matches found|failed to find',
+        'XCTest assertion': r'XCTAssert\w* failed',
+    }
+    categories = [key for key, rx in signatures.items() if re.search(rx, text, re.I)]
+    print('Target failure signature(s):', ', '.join(categories) or 'unknown')
+    # Preserve numeric error codes only for known Apple domain names in this test's issues.
+    domains = ('XCTestErrorDomain', 'XCUIAutomationErrorDomain', 'IDETestOperationsObserverErrorDomain',
+               'IDELaunchErrorDomain', 'FBSOpenApplicationServiceErrorDomain', 'FBSOpenApplicationErrorDomain',
+               'FBProcessExit', 'RBSAssertionErrorDomain', 'RBSRequestErrorDomain', 'NSPOSIXErrorDomain',
+               'NSCocoaErrorDomain', 'NSMachErrorDomain', 'IXErrorDomain', 'com.apple.CoreSimulator.SimError',
+               'com.apple.dt.XCTest.XCTFuture', 'com.apple.dt.xctest.error', 'com.apple.dt.CoreDeviceError')
+    codes = {(m[1], m[2]) for m in re.finditer(
+        r'(?<![\w.])(' + '|'.join(map(re.escape, domains)) + r')[\s,;:(]+(?:Code\s*[=:]?\s*)?(-?\d{1,10})\b', text)}
+    print('Target issue domain/code:', ', '.join(f'{d}/{c}' for d, c in sorted(codes)) or 'unknown')
+    root = json.loads(xc('get object --legacy', '--format', 'json'))
+    summaries = root.get('issues', {}).get('testFailureSummaries', {}).get('_values', [])
+    types = {f.get('issueType', {}).get('_value') for f in summaries
+             if f.get('testCaseName', {}).get('_value') == identifier.replace('/', '.')}
+    print('Recorded XCTest issue type:', ', '.join(sorted(types & {
+        'Assertion Failure', 'Test Failure', 'Uncaught Exception', 'Uncategorized', 'System Failure'})) or 'unknown')
     output = case / 'ui-attachments'
     xc('export attachments', '--test-id', identifier, '--output-path', str(output))
     manifest = json.loads((output / 'manifest.json').read_text())
