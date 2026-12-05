@@ -81,7 +81,10 @@ it('lists articles for accounts and folders with more than 100 subscriptions', a
 
 it('saves a compact scroll checkpoint without returning the article body', async () => {
   db.sqlite.prepare('UPDATE articles SET content=? WHERE id=?').run('long body '.repeat(4000), 'a');
+  const statements = vi.spyOn(db.binding, 'prepare');
   const compact = await request('/articles/a/progress?view=progress', { progress: 97, position: 'p4' });
+  expect(statements.mock.calls).toHaveLength(1);
+  expect(statements.mock.calls[0][0]).not.toMatch(/\bcontent(?:_text)?\b/i);
   expect(compact.status).toBe(200);
   expect(await compact.json()).toEqual({ success: true, data: { id: 'a', readingProgress: 97 } });
   const readback = await app.request('/articles/a/progress', {}, env);
@@ -91,6 +94,18 @@ it('saves a compact scroll checkpoint without returning the article body', async
   expect((await request('/articles/other/progress?view=progress', { progress: 99 })).status).toBe(404);
   expect((await app.request('/articles/other/progress', {}, env)).status).toBe(404);
   expect((await request('/articles/missing/progress?view=progress', { progress: 99 })).status).toBe(404);
+});
+
+it('counts one completion across concurrent timed checkpoints and keeps compact receipts stable', async () => {
+  const responses = await Promise.all([2, 3].map(timeSpent => request('/articles/a/progress', { progress: 95, timeSpent })));
+  const receipts = await Promise.all(responses.map(response => response.json() as Promise<{data: {markedAsRead: boolean}}>));
+  expect(receipts.map(r => r.data.markedAsRead).sort()).toEqual([false, true]);
+  const timed = await request('/articles/a/progress?view=progress', { progress: 99, timeSpent: 1 });
+  expect(await timed.json()).toEqual({ success: true, data: { id: 'a', readingProgress: 99 } });
+  await request('/articles/b/progress?view=progress', { progress: 100 });
+  expect((await request('/articles/other/progress?view=progress', { progress: 100, timeSpent: 50 })).status).toBe(404);
+  expect(db.sqlite.prepare('SELECT user_id, articles_read, reading_time_minutes FROM reading_stats').all())
+    .toEqual([{ user_id: 'owner', articles_read: 1, reading_time_minutes: 6 }]);
 });
 
 it('routes search to the collection and restricts matches to the current account and folder', async () => {
