@@ -1,5 +1,5 @@
 import { AccountForm } from "./AccountForm";
-import { cleanup, colorScheme, mount, signal, UrlScheme, Text, View } from "nsh";
+import { cleanup, colorScheme, mount, signal, windowSize, UrlScheme, Text, View } from "nsh";
 import { api, RequestError } from "./api";
 import { readRoute, writeRoute, type ManageTab } from "./navigation";
 import { Subscriptions } from "./Subscriptions";
@@ -62,8 +62,8 @@ function App() {
 
   void restoreAppearance();
   restore();
-  return <View style={{ flex: 1, padding: 20, gap: 12, backgroundColor: colorScheme() === "dark" ? "#171c19" : "#f7f8f4" }}>
-    <Text style={{ fontSize: 26, fontWeight: "bold", color: colorScheme() === "dark" ? "#d8eddd" : "#244634" }}>Collect</Text>
+  return <View style={{ flex: 1, padding: windowSize().width < 450 ? 12 : 24, gap: 10, backgroundColor: colorScheme() === "dark" ? "#161718" : "#f6f6f8" }}>
+    <If when={screen() !== "library" || windowSize().width >= 900}><Text style={{ fontSize: 26, fontWeight: "bold", color: colorScheme() === "dark" ? "#f4f5f6" : "#22252a" }}>Collect</Text></If>
     <If when={busy()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">正在加载…</Text></If>
     <If when={!!error()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">{error()}</Text></If>
     <If when={screen() === "session" && !busy()}><Action label="重新连接" onPress={restore} /></If>

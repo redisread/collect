@@ -4,6 +4,8 @@ import type { Article } from "./api";
 
 export function ArticleRow(props: {
   article: Article;
+  source?: string;
+  selected?: boolean;
   onRef: (ref: ViewRef) => void;
   onOpen: () => void;
   onFlag: (field: "isRead" | "isStarred") => void;
@@ -30,17 +32,21 @@ export function ArticleRow(props: {
       {...pan.panHandlers}
       ref={props.onRef}
       role="button"
-      accessibilityLabel={title()}
+      accessibilityLabel={props.selected ? title() + "，当前文章" : title()}
       onPress={() => {
         if (!dragged) props.onOpen();
       }}
       style={{
-        padding: 12,
+        padding: 14,
+        gap: 5,
+        borderLeftWidth: 3,
+        borderLeftColor: props.selected ? (colorScheme() === "dark" ? "#2dd4bf" : "#0b6a61") : "transparent",
         borderRadius: 8,
-        backgroundColor: colorScheme() === "dark" ? "#304136" : "#e7ede6",
+        backgroundColor: props.selected ? (colorScheme() === "dark" ? "#303d4a" : "#e8eff7") : (colorScheme() === "dark" ? "#202122" : "#ffffff"),
       }}
     >
-      <Text style={{ color: foreground(), fontWeight: props.article.isRead ? "normal" : "bold" }}>{title()}</Text>
+      <If when={!!props.source}><Text style={{ fontSize: 12, color: colorScheme() === "dark" ? "#adb6be" : "#58646e" }}>{props.source}</Text></If>
+      <Text style={{ fontSize: 17, color: foreground(), fontWeight: props.article.isRead ? "normal" : "bold" }}>{title()}</Text>
     </View>
   );
 }
