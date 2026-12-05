@@ -27,17 +27,29 @@ export function Library(props: { onExpired: () => void; onLogout: () => void }) 
     else error.set(message);
   }
 
-  function saveProgress(id: string, value: number) {
-    const key = "collect:pending-progress:" + id;
-    const record = JSON.stringify({ revision: crypto.randomUUID(), value });
-    // Persist before entering the network queue so closing a tab cannot discard its last update.
-    const stored = Storage.setItem(key, record).catch(() => {});
+  function progressPrefix(id: string) {
+    return "collect:pending-progress:" + encodeURIComponent(id) + ":";
+  }
+
+  function saveProgress(id: string, value: number, replayedKeys: string[] = []) {
+    // Each write owns its key. A slow response in another tab cannot delete this revision.
+    const key = progressPrefix(id) + Date.now() + ":" + crypto.randomUUID();
+    const stored = Storage.setItem(key, String(value)).catch(() => {});
     writes = writes.then(async () => {
       await stored;
       await api.progress(id, value);
-      if (await Storage.getItem(key) === record) await Storage.removeItem(key);
+      await Promise.all([key, ...replayedKeys].map(record => Storage.removeItem(record)));
     }).catch(cause => failed(cause, "阅读进度保存失败"));
     return writes;
+  }
+
+  async function pendingProgress(id: string) {
+    const keys = (await Storage.keys()).filter(key => key.startsWith(progressPrefix(id))).sort();
+    const newest = keys.at(-1);
+    if (!newest) return null;
+    const value = await Storage.getItem(newest);
+    if (value === null || !/^(?:100|[1-9]?[0-9])$/.test(value)) return null;
+    return { value: Number(value), keys };
   }
 
   async function show(target: Route, refresh = false) {
@@ -65,15 +77,11 @@ export function Library(props: { onExpired: () => void; onLogout: () => void }) 
         const item = await api.detail(target.article);
         if (ticket !== generation) return;
         // The detail endpoint has confirmed this session can read this article.
-        const pending = await Storage.getItem("collect:pending-progress:" + item.id).catch(() => null);
+        const pending = await pendingProgress(item.id).catch(() => null);
         if (ticket !== generation) return;
         if (pending) {
-          let value: unknown;
-          try { value = JSON.parse(pending).value; } catch { /* Ignore malformed device data. */ }
-          if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 100) {
-            item.readingProgress = value;
-            void saveProgress(item.id, value);
-          }
+          item.readingProgress = pending.value;
+          void saveProgress(item.id, pending.value, pending.keys);
         }
         active.set(item);
       }
