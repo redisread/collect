@@ -238,10 +238,14 @@ final class ReaderService {
             connection.setRequestProperty("Origin", BuildConfig.ORIGIN);
             if (token != null) connection.setRequestProperty("Authorization", "Bearer " + token);
             if (body != null) {
+                byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+                // Send the destructive POST once. If its response is lost, the
+                // durable check recovers via GET instead of transport-level replay.
+                if (path.equals("/api/feeds/batch/unsubscribe")) connection.setFixedLengthStreamingMode(payload.length);
                 connection.setDoOutput(true);
                 connection.setRequestProperty("Content-Type", "application/json");
                 try (OutputStream output = connection.getOutputStream()) {
-                    output.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                    output.write(payload);
                 }
             }
             int status = connection.getResponseCode();
