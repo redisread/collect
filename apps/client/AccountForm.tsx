@@ -1,5 +1,5 @@
 import { foreground, inputColors } from "./appearance";
-import { cleanup, Scroll, signal, Text, UrlScheme, View } from "nsh";
+import { cleanup, Scroll, signal, windowSize, Text, UrlScheme, View } from "nsh";
 import { Input } from "nsh/base";
 import { Action } from "./Action";
 import { api, RequestError } from "./api";
@@ -69,7 +69,8 @@ export function AccountForm(props: { initialEmail: string; onSignedIn: (email: s
     } finally { busy.set(false); }
   }
 
-  return <Scroll style={{ flex: 1 }}><View style={{ gap: 12 }}>
+  return <Scroll style={{ flex: 1 }}><View style={{ gap: 12, width: Math.min(380, windowSize().width - 48), alignSelf: "center", paddingTop: Math.min(80, windowSize().height * 0.08) }}>
+    <Text style={{ fontSize: 30, fontWeight: "bold", color: foreground() }}>{registering() ? "创建账号" : "登录 Collect"}</Text>
     <If when={registering()}>
       <Text style={{ color: foreground() }}>用户名</Text>
       <Input accessibilityLabel="用户名" value={name()} onChange={({ value }) => name.set(value)} autoComplete="name" style={field()} />
@@ -87,7 +88,7 @@ export function AccountForm(props: { initialEmail: string; onSignedIn: (email: s
     </If>
     <If when={!!error()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">{error()}</Text></If>
     <If when={busy()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">正在提交…</Text></If>
-    <Action label={registering() ? "注册" : "登录"} onPress={submit} />
+    <Action primary label={registering() ? "注册" : "登录"} onPress={submit} />
     <Action label={registering() ? "去登录" : "创建新账号"} onPress={switchMode} />
   </View></Scroll>;
 }

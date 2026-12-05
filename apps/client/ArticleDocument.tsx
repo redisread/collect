@@ -8,7 +8,7 @@ import { Action } from "./Action";
 import { api, data, type Annotation, type Article, type TextAnchor } from "./api";
 import { anchorOf, escapedHtml, selectionResolver, markedDocument } from "./marks";
 
-export function ArticleDocument(props: { article: Article; renderBody: (body: JSX.Element) => JSX.Element }) {
+export function ArticleDocument(props: { hideTools?: boolean; article: Article; renderBody: (body: JSX.Element) => JSX.Element }) {
   const items = signal<Annotation[]>([]);
   const selection = signal<TextAnchor | null>(null);
   const panel = signal(false);
@@ -130,6 +130,7 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
   cleanup(keymap.bind("t", () => toggleTranslation()));
   cleanup(keymap.bind("v", () => switchView(view() === "original" ? "translated" : view() === "translated" ? "both" : "original")));
   return <View style={{ gap: 6, flex: 1 }}>
+    <If when={!props.hideTools}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       <Action label={translating() ? "正在翻译 " + progress() : view() !== "original" ? "查看原文" : progress() && !translation() ? "继续翻译" : "双语阅读"} onPress={()=>toggleTranslation()} />
       <If when={translating() && !!progress()}><Action label={pausing() ? "正在保存已开始的段落…" : "暂停翻译"} onPress={() => { pausing.set(true); controller?.abort(); }} /></If>
@@ -149,6 +150,7 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
         <Action label="删除标注" onPress={() => remove(item().id)} />
       </View>}</Each>
       </View></Scroll>
+    </If>
     </If>
     {props.renderBody(<TextView styles={{root:{color:foreground()}}} document={marked()} selectable onSelectionChange={selected} />)}
     <If when={!!selection()}>
