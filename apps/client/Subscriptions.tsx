@@ -35,7 +35,11 @@ export function Subscriptions(props: { tab: ManageTab; onTab: (tab: ManageTab) =
       await action();
       if (mutation) {
         confirm.set(""); editing.set(""); name.set("");
-        try { await reload(); } catch { error.set("操作已保存，重新加载订阅失败，请刷新"); }
+        try { await reload(); }
+        catch (cause) {
+          if (cause instanceof RequestError && cause.status === 401) throw cause;
+          error.set("操作已保存，重新加载订阅失败，请刷新");
+        }
       }
     } catch (cause) {
       if (cause instanceof RequestError && cause.status === 401) props.onExpired();
