@@ -5,8 +5,8 @@
   "description": "Collect RSS Reader - A modern RSS reader built with Hono, NSH, and SwiftUI",
   "scripts": {
     "dev": "pnpm dev:frontend",
-    "dev:api": "turbo dev --filter=api",
-    "dev:frontend": "turbo dev --filter=frontend",
+    "dev:api": "pnpm --filter api dev",
+    "dev:frontend": "pnpm --filter frontend dev",
     "build": "turbo build",
     "build:api": "turbo build --filter=api",
     "build:frontend": "turbo build --filter=frontend",
