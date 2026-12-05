@@ -20,7 +20,7 @@ bash scripts/preview-nsh-web.sh "$output/Collect"
 
 ## 统一 Worker 发布候选
 
-运行 `pnpm --filter frontend build:nsh`，再从 `frontend` 运行 `pnpm exec wrangler deploy --dry-run`。生成的 Worker 配置指向 `dist/client` 中的完整 NSH Web 包，保留同源 API、队列、Cron 与公共资源响应头。构建使用 NSH 0.8.1，可用 `NSH_BIN` 选择本机安装；找不到命令时按平台下载并校验该版本的官方 CLI 和 Web 运行时。生产 Workers Builds 仍由 `frontend` 的 `build` 命令控制。
+运行 `pnpm --filter frontend build:nsh`，再从 `frontend` 运行 `pnpm exec wrangler deploy --dry-run`。生成的 Worker 配置指向 `dist/client` 中的完整 NSH Web 包，保留同源 API、队列、Cron 与公共资源响应头。构建使用 NSH 0.8.1，默认按平台下载并校验官方 CLI 和 Web 运行时；本地可用 `NSH_BIN` 显式选择已安装的同版本工具链。生产 Workers Builds 仍由 `frontend` 的 `build` 命令控制。
 
 ## 移动端
 

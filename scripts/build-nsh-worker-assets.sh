@@ -28,7 +28,7 @@ fetch_archive() {
   tar -xzf "$archive" -C "$work"
 }
 
-bin=${NSH_BIN:-$(command -v nsh || true)}
+bin=${NSH_BIN:-}
 if [[ -z "$bin" ]]; then
   case "$(uname -s)/$(uname -m)" in
     Linux/x86_64) platform=linux-x86_64; digest=3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076 ;;
@@ -40,12 +40,15 @@ if [[ -z "$bin" ]]; then
   fetch_archive "nsh-$platform" "$digest"
   fetch_archive nsh-web c55c660bd0125bbfd803cba9522c5d93f3299e77c93fd749fce2b672dcdc94d5
   bin="$work/nsh/bin/nsh"
+else
+  bin=$(command -v "$bin") || { printf 'NSH_BIN must identify an executable.\n' >&2; exit 1; }
+  bin=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")
 fi
 version=$("$bin" --version)
 [[ "$version" == 'nsh 0.8.1 ('* ]] || { printf 'Expected NSH 0.8.1, found %s\n' "$version" >&2; exit 1; }
 NSH_BIN="$bin" bash "$root/scripts/package-nsh-web.sh" "$work/package"
 candidate="$work/package/Collect"
-for name in index.html register.html settings.html translations.html sw.js manifest.webmanifest; do
+for name in index.html login.html register.html settings.html translations.html sw.js manifest.webmanifest; do
   [[ -s "$candidate/$name" ]] || { printf 'Missing NSH asset %s\n' "$name" >&2; exit 1; }
 done
 cp "$assets/_headers" "$assets/.assetsignore" "$candidate/"
