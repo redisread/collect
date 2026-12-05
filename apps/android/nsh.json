@@ -2,5 +2,8 @@
   "name": "Collect",
   "id": "com.jiahongw.collect.reader",
   "entry": "App.tsx",
-  "capabilities": { "host": ["session", "login", "logout", "articles", "article", "change", "openLink"] }
+  "capabilities": {
+    "network": { "http": [{ "host": "*", "schemes": ["https"], "methods": ["GET"] }] },
+    "host": ["session", "login", "logout", "articles", "article", "change", "openLink"]
+  }
 }
