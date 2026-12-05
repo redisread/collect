@@ -39,7 +39,7 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
     if (compose()) return;
     if (!event.text.trim()) { selection.set(null); return; }
     const range = resolveSelection()(event.text, event.start);
-    if (!range) { selection.set(null); message.set("无法定位选区，请重新选择"); return; }
+    if (!range || range.end <= range.start) { selection.set(null); message.set("无法定位选区，请重新选择"); return; }
     const prefix = "nsh:" + source() + ":";
     selection.set({ start: prefix + range.start, end: prefix + range.end, text: plain().slice(range.start, range.end) });
     message.set("");
