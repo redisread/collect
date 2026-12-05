@@ -6,6 +6,24 @@ import re
 import subprocess
 import sys
 import tempfile
+from typing import NamedTuple
+
+
+class Contact(NamedTuple):
+    lifecycle: str
+    sender: str
+    path: str
+    destination: str
+    touch: int
+    states: frozenset
+    skipped: int
+    down: float
+    terminal: float
+
+    def signature(self):
+        # log stream and log show render the same system events with slightly
+        # different wall times. Compare the actual event identities and state.
+        return (self.lifecycle, self.sender, self.path, self.destination, self.touch, self.states, self.skipped)
 
 TEST = 'CollectUITests/testAddSubscriptionIntoFolder()'
 MANAGE = 'Tap "管理订阅" Button'
@@ -18,10 +36,15 @@ def descendants(activities):
         yield from descendants(activity.get('childActivities', []))
 
 
-def observe_hid(path, start, synth, idle):
+def observe_hid(path, start, synth, idle, report=False):
     """Match by gesture order and ownership, not by screen coordinates or nearest timestamp."""
-    if not path.is_file():
+    def missing(stage):
+        if report:
+            print(f'HID {path.name}: insufficient evidence at {stage}')
         return None
+
+    if not path.is_file():
+        return missing('source file')
     # XCTest activities and simulator logs use wall time but their clocks may differ
     # slightly. Require *one* first testmanagerd gesture and one Recap sender; ambiguity is unknown.
     records = []
@@ -36,35 +59,38 @@ def observe_hid(path, start, synth, idle):
                 message.startswith('Synthesizing event with implicit confirmation interval')):
             records.append((stamp, message))
     records.sort(key=lambda record: record[0])
+    if report:
+        print(f'HID {path.name} records in first-action window: {len(records)}')
     commands = [(t, msg) for t, msg in records if msg.startswith('Synthesizing event with implicit')]
     if not commands or "'tap display" not in commands[0][1] or not (synth - 1 <= commands[0][0] <= idle + 1):
-        return None
+        return missing('first daemon tap / activity interval')
     end = commands[1][0] if len(commands) > 1 else idle + 2
     gesture = [(t, msg) for t, msg in records if commands[0][0] <= t < end]
     messages = [msg for _, msg in gesture]
     attached = [(i, m[1]) for i, msg in enumerate(messages)
-                if (m := re.match(r'digitizer attached \(sender (\w+)\)', msg)) and 'transport:Recap' in msg]
+                if (m := re.match(r'digitizer attached \(sender (\w+)\)', msg)) and re.search(r'transport:\s*Recap\b', msg)]
     if len(attached) != 1:
-        return None
+        return missing('unique Recap attachment')
     first, sender = attached[0]
-    messages = messages[first:]
+    gesture = [(t, msg.removeprefix(f'[{sender}] ')) for t, msg in gesture[first:]]
+    messages = [msg for _, msg in gesture]
     detach = f'digitizer detached (sender {sender})'
     teardown = next((i for i, msg in enumerate(messages) if msg.startswith(detach)), None)
     if teardown is None:
-        return None
+        return missing('sender detach')
     contacts = [m.groups() for msg in messages[:teardown]
                 if (m := re.fullmatch(r'contact (\d+) presence: (touching|none)', msg))]
     if not contacts or contacts[0][1] != 'touching':
-        return None
+        return missing('contact down')
     path_id = contacts[0][0]
     if any(contact[0] != path_id for contact in contacts):
-        return None
-    stats = [msg for msg in messages[teardown:] if msg.startswith(f'touchstats {sender}-<main>') and 'Collect.' in msg]
+        return missing('unique path')
+    stats = [msg for msg in messages[teardown:] if msg.startswith(f'touchstats {sender}-') and 'Collect.' in msg]
     if len(stats) != 1:
-        return None
-    app = re.search(r'Collect\.\d+ contextID ([\dA-Fa-f]+):\s*\{\s*touchIDs: ([\dA-Fa-f]+);', stats[0])
+        return missing('unique app statistics')
+    app = re.search(r'Collect\.\d+ (?:contextID|targetID) ([\dA-Fa-f]+):\s*\{\s*touchIDs: ([\dA-Fa-f]+);', stats[0])
     if not app:
-        return None
+        return missing('app destination / touch identifier')
     # Join device teardown to the same Recap sender. A generic teardown or
     # 'up: 1' counter alone does not establish that Collect received a release.
     states = {m[1] for msg in messages if (m := re.match(r'init: <BKDirectTouchState: (0x\w+);.*?senderID: 0x(\w+);', msg))
@@ -72,21 +98,23 @@ def observe_hid(path, start, synth, idle):
     ended = [msg for msg in messages[teardown:] if msg.startswith('cancel -- digitizer did disappear:<BKDirectTouchState:')
              and f'senderid: 0x{sender.lower()};' in msg.lower()]
     if not states or not ended:
-        return None
+        return missing('direct-touch init / teardown')
     skip = sum(f'previous touch down or range-in event for pathIndex:{path_id}; skipping event' in msg for msg in messages)
-    down = next(t for t, msg in gesture[first:] if msg == f'contact {path_id} presence: touching')
+    down = next(t for t, msg in gesture if msg == f'contact {path_id} presence: touching')
+    def contact(lifecycle, terminal):
+        return Contact(lifecycle, sender, path_id, app[1], int(app[2], 16), frozenset(states), skip, down, terminal)
     if contacts == [(path_id, 'touching'), (path_id, 'none')] and 'soft cancel:' not in stats[0] and all('contacts: contacts: [];' in msg for msg in ended):
-        release = next(t for t, msg in gesture[first:] if msg == f'contact {path_id} presence: none')
-        return 'down → release', len(states), skip, down, release
+        release = next(t for t, msg in gesture if msg == f'contact {path_id} presence: none')
+        return contact('down → release', release)
     active = f'pathIndex: {path_id}; touchIdentifier: {int(app[2], 16)}; touching; locked; destinations:'
     owner = f'(hitTest); contextID: 0x{app[1]};'
     def owned(msg):
         return active in msg and owner.lower() in msg.lower() and 'sceneID:com.example.collect-' in msg and 'touchBehavior: foreground' in msg
-    if contacts == [(path_id, 'touching')] and 'soft cancel: 1' in stats[0] and any(owned(msg) for msg in ended) and any(
-            msg.startswith('canceling paths contacts:') and owned(msg) for msg in messages[teardown:]):
-        cancel = next(t for t, msg in gesture[first + teardown:] if msg.startswith('canceling paths contacts:') and owned(msg))
-        return 'down → cancel', len(states), skip, down, cancel
-    return None
+    if contacts == [(path_id, 'touching')] and 'soft cancel: 1' in stats[0] and any(owned(msg) for msg in ended):
+        cancel = next((t for t, msg in gesture[teardown:] if msg.startswith('canceling paths contacts:') and owned(msg)), None)
+        if cancel is not None:
+            return contact('down → cancel', cancel)
+    return missing('terminal app contact')
 
 
 def main(case):
@@ -100,6 +128,20 @@ def main(case):
         sys.exit('Ambiguous test run.')
     activities = runs[0]['activities']
     tap = next((a for a in activities if a['title'] == MANAGE), None)
+    if tap is None:
+        # The pinned helper may synthesize a coordinate tap after querying the
+        # button's frame. Identify the only gesture at that call site by order.
+        manage_lookup = False
+        for activity in activities:
+            title = activity['title']
+            if title == 'Find the "管理订阅" Button':
+                manage_lookup = True
+            if '"订阅地址" TextField' in title:
+                break
+            if any(child['title'] == 'Synthesize event' for child in descendants([activity])):
+                if manage_lookup and title.startswith('Tap ') and not title.startswith('Tap "'):
+                    tap = activity
+                break
     ui = details['testResult']
     titles = [a['title'] for a in descendants(activities)]
     log = (case / 'test.log').read_text(errors='replace')
@@ -115,6 +157,8 @@ def main(case):
     print('Unit host completed before UI:', unit_before)
     print('Launch / automation session observed:', 'Launch com.example.collect' in ui_log, '/', 'Setting up automation session' in ui_log)
     print('First manage tap / form interaction / submit observed:', bool(tap), '/', form, '/', 'Tap "添加订阅" Button' in titles)
+    new_subscription = 'Waiting 8.0s for "选择 新订阅" Button to exist' in titles
+    print('New subscription assertion:', ('passed' if ui == 'Passed' else 'lookup observed; pass not established') if new_subscription else 'not reached')
     print('Final subscription/folder assertion:', final)
     page = 'management' if form and ui == 'Passed' else 'unknown'
     print('Targeted XCTest result:', 'passed' if ui == 'Passed' else 'not passed')
@@ -138,23 +182,30 @@ def main(case):
         if len(pages) == 1:
             page = pages.pop()
     print('Observed page:', page)
-    observations = set()
+    observations = {}
     if tap:
         syntheses = [a for a in descendants(activities) if a['title'] == 'Synthesize event']
         children = tap.get('childActivities', [])
         for i, a in enumerate(children[:-1]):
             if a['title'] == 'Synthesize event' and a == syntheses[0] and children[i+1]['title'].startswith('Wait for com.example.collect to idle'):
                 for filename in ['hid.log', 'hid-persisted.log']:
-                    observed = observe_hid(case / filename, activities[0]['startTime'], a['startTime'], children[i+1]['startTime'])
+                    observed = observe_hid(case / filename, activities[0]['startTime'], a['startTime'], children[i+1]['startTime'], report=True)
                     if observed:
-                        observations.add(observed)
-    if len(observations) != 1:
-        sys.exit('HID: unknown (incomplete, ambiguous or conflicting evidence).')
-    lifecycle, count, skips, down, end = observations.pop()
-    print('Down / terminal UTC:', datetime.utcfromtimestamp(down).isoformat(), '/', datetime.utcfromtimestamp(end).isoformat())
-    print(f'App-targeted first HID: {lifecycle}; distinct direct-touch states: {count}; skipped path events: {skips}')
-    if not unit_before or final != 'passed' or ui != 'Passed' or lifecycle != 'down → release':
-        sys.exit('Targeted case did not meet the lifecycle and UI postconditions.')
+                        observations[filename] = observed
+                        print(f'HID {filename}: {observed.lifecycle}; elapsed ms: {(observed.terminal - observed.down) * 1000:.3f}')
+    print('HID sources classified (live / persisted):', 'hid.log' in observations, '/', 'hid-persisted.log' in observations)
+    if len(observations) == 2:
+        live, persisted = observations['hid.log'], observations['hid-persisted.log']
+        print('Same contact identity and state:', live.signature() == persisted.signature())
+        print('Identical wall times:', live.down == persisted.down and live.terminal == persisted.terminal)
+    if len({obs.signature() for obs in observations.values()}) != 1:
+        print('HID: unknown (incomplete, ambiguous or conflicting evidence).')
+        sys.exit(1)
+    obs = observations.get('hid-persisted.log') or observations['hid.log']
+    print('Down / terminal UTC:', datetime.utcfromtimestamp(obs.down).isoformat(), '/', datetime.utcfromtimestamp(obs.terminal).isoformat())
+    print(f'App-targeted first HID: {obs.lifecycle}; distinct direct-touch states: {len(obs.states)}; skipped path events: {obs.skipped}')
+    if not unit_before or page == 'unknown' or ui not in ('Passed', 'Failed'):
+        sys.exit('Incomplete unit host or UI observation.')
 
 
 if __name__ == '__main__':

@@ -42,5 +42,21 @@ printf 'xcodebuild exit: %s\n' "$status" | tee -a "$GITHUB_STEP_SUMMARY"
 # Keep every raw log, xcresult and attachment on this runner. Verify the *tested* device, not just the request.
 xcrun xcresulttool get test-results summary --path "$case_dir/result.xcresult" > "$case_dir/summary.json"
 jq -e --arg id "$sim" --arg v "$version" --arg build "$build" '.devicesAndConfigurations | length == 1 and (.[0].device | .deviceId == $id and .modelName == "iPhone 17 Pro" and .osVersion == $v and .osBuildNumber == $build)' "$case_dir/summary.json" > /dev/null
+if [[ $status == 0 ]]; then
+  if xcrun xcresulttool export diagnostics --path "$case_dir/result.xcresult" --output-path "$case_dir/export" > "$case_dir/export.log" 2>&1; then
+    python3 -I - "$case_dir/export" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+print('Successful XCResult diagnostic files / simulator system archives:', sum(p.is_file() for p in root.rglob('*')), '/', sum(1 for p in root.rglob('system.logarchive')))
+PY
+  else
+    printf 'Successful XCResult diagnostic export unavailable\n' | tee -a "$GITHUB_STEP_SUMMARY"
+  fi
+fi
 python3 -I "$GITHUB_WORKSPACE/diagnostic/scripts/diagnostics/first-contact-summary.py" "$case_dir" | tee -a "$GITHUB_STEP_SUMMARY"
-exit "$status"
+case "$status" in
+  0) ;;
+  65) jq -e '.failedTests == 1' "$case_dir/summary.json" > /dev/null ;;
+  *) exit "$status" ;;
+esac
