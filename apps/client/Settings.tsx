@@ -53,11 +53,15 @@ export function Settings(props: { onBack: () => void; onExpired: () => void }) {
   }
   function avatar() {
     void run(async () => {
-      const encoded = png().slice("data:image/png;base64,".length);
+      const submitted = png();
+      const encoded = submitted.slice("data:image/png;base64,".length);
       if (!encoded || encoded.length > Math.ceil(1048576 / 3) * 4) throw new Error("裁剪后的头像超过 1 MB");
       const bytes = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
       const saved = await api.uploadAvatar(profile()!.id, bytes);
-      if (alive) { profile.set(saved); crop.set(false); png.set(""); }
+      if (alive) {
+        profile.set(saved);
+        if (png() === submitted) { crop.set(false); png.set(""); }
+      }
     }, "头像已保存");
   }
   load();
@@ -70,8 +74,8 @@ export function Settings(props: { onBack: () => void; onExpired: () => void }) {
       <Action label="重新加载设置" onPress={load} />
       <If when={!!preferences() && !!profile()}>
         <View style={{ flexDirection: "row", gap: 6 }}>
-          <Action label="阅读设置" onPress={() => section.set("reading")} />
-          <Action label="个人资料" onPress={() => section.set("profile")} />
+          <Action label="阅读设置" onPress={() => { if (!busy()) { crop.set(false); png.set(""); section.set("reading"); } }} />
+          <Action label="个人资料" onPress={() => { if (!busy()) section.set("profile"); }} />
         </View>
         <If when={section() === "reading"}><Choice accessibilityLabel="外观" value={appearance()} items={[{value:"system",title:"跟随系统"},{value:"light",title:"浅色"},{value:"dark",title:"深色"}]}
           onChange={({value}) => { if (value === "system" || value === "light" || value === "dark") void run(() => saveAppearance(value)); }} />
@@ -95,7 +99,7 @@ export function Settings(props: { onBack: () => void; onExpired: () => void }) {
         <If when={!!profile()?.image}><Image src={new URL(profile()!.image!, UrlScheme.url()!).href} accessibilityLabel="当前头像" style={{width:80,height:80}} />
           <Action label="移除头像" onPress={() => run(async () => { const saved = await api.removeAvatar(profile()!.id); if (alive) profile.set(saved); }, "头像已移除")} /></If>
         <Action label={crop() ? "取消更新头像" : "更新头像"} onPress={() => { if (!busy()) { crop.set(!crop()); png.set(""); } }} />
-        <If when={crop()}><If when={!!png()}><Action label="保存头像" onPress={avatar} /></If><AvatarCrop onPreview={value => { if (!busy()) png.set(value.startsWith("data:image/png;base64,") ? value : ""); }} />
+        <If when={crop()}><If when={!!png()}><Action label="保存头像" onPress={avatar} /></If><AvatarCrop onPreview={value => { png.set(value.startsWith("data:image/png;base64,") ? value : ""); }} />
         </If></If>
       </If>
     </View></Scroll>
