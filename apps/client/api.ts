@@ -83,6 +83,7 @@ export const api = {
     if (source.feed) params.set("feedId", source.feed);
     if (source.folder) params.set("folderId", source.folder);
     if (source.searchFilter || source.starred) params.set("filter", source.searchFilter || "starred");
+    if (source.searchFilter === "unread" && source.article) params.set("includeId", source.article);
     if (source.query) params.set("q", source.query);
     const path = source.group ? "smart-folders/" + encodeURIComponent(source.group) + "/articles" :
       source.query ? "articles/search" : "articles";
