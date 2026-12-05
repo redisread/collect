@@ -71,6 +71,25 @@ execFileSync(
   { cwd: directory, stdio: "ignore" },
 );
 
+const seededNote = await fetch(backend + "/api/annotations", {
+  method: "POST",
+  headers: {
+    Authorization: "Bearer " + token,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({
+    articleId: id,
+    type: "note",
+    content: "Fixture note",
+    textRange: {
+      start: "nsh:original:0",
+      end: "nsh:original:7",
+      text: "Offline",
+    },
+  }),
+});
+if (!seededNote.ok) throw Error("Unable to seed test annotation");
+
 const relay = http.createServer((request, response) => {
   const upstream = http.request(
     backend + request.url,
@@ -141,6 +160,26 @@ http
             existsSync(imagePath) && readFileSync(imagePath).equals(png),
           widgetArticle: snapshot.continueReading?.id,
         };
+      } else if (req.url === "/management") {
+        async function read(path) {
+          const response = await fetch(backend + path, {
+            headers: { Authorization: "Bearer " + token },
+          });
+          if (!response.ok) throw Error("Fixture readback failed");
+          return (await response.json()).data;
+        }
+        const [feeds, folders, notes] = await Promise.all([
+          read("/api/feeds"),
+          read("/api/folders"),
+          read("/api/annotations/article/" + id),
+        ]);
+        const subscription = feeds.find((f) => f.id === feed);
+        data = {
+          folder:
+            folders.find((f) => f.id === subscription?.folderId)?.name ?? "",
+          active: !!subscription && !subscription.unsubscribedAt,
+          notes: notes.length,
+        };
       } else if (req.url === "/article") {
         const result = await fetch(backend + "/api/native/articles/" + id, {
           headers: { Authorization: "Bearer " + token },
@@ -150,6 +189,7 @@ http
         data = {
           isStarred: article.isStarred,
           readingProgress: article.readingProgress,
+          hasBody: article.content?.includes("Offline reader paragraph.") === true,
         };
       }
       res.setHeader("Content-Type", "application/json");

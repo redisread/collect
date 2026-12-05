@@ -3,11 +3,11 @@ import SwiftUI
 
 private enum ReaderDestination: Identifiable {
   case library
-  case tools(String)
+  case settings
   var id: String {
     switch self {
     case .library: "library"
-    case .tools(let id): "article/" + id
+    case .settings: "settings"
     }
   }
 }
@@ -42,7 +42,7 @@ struct NshReaderScreen: View {
     .sheet(item: $destination, onDismiss: { toolsRevision &+= 1 }) { item in
       switch item {
       case .library: LibraryView()
-      case .tools(let id): NavigationStack { ReaderView(articleID: id) }
+      case .settings: NavigationStack { SettingsView() }
       }
     }
   }
@@ -79,8 +79,11 @@ private struct ReaderSurface: UIViewRepresentable {
   func catalog() -> [String: Any] {
     var snapshot: [String: Any] = [
       "articles": store.articles.map(row), "status": store.status,
-      "feeds": store.feeds.map {
-        ["id": $0.id, "title": $0.title, "autoExtract": $0.autoExtract ?? false] as [String: Any]
+      "feeds": store.activeFeeds.map {
+        [
+          "id": $0.id, "title": $0.title, "autoExtract": $0.autoExtract ?? false,
+          "folderId": $0.folderId as Any? ?? NSNull(),
+        ] as [String: Any]
       },
     ]
     if let id = articleLink?.lastPathComponent, store.records[id]?.owner == owner {
@@ -113,13 +116,44 @@ private struct ReaderSurface: UIViewRepresentable {
       await store.sync()
       return true
     }
-    view.handle("showLibrary") { _ in
+    let services = ReaderServices(store: store, owner: owner)
+    view.handle("searchLibrary") { data in
       try checkAccount()
-      present(.library)
+      guard let query = (data as? [String: Any])?["query"] as? String, !query.isEmpty else {
+        return []
+      }
+      return store.articles.filter {
+        $0.title.localizedStandardContains(query)
+          || $0.summary?.localizedStandardContains(query) == true
+          || store.records[$0.id]?.bodyHTML?.localizedStandardContains(query) == true
+      }.map(\.id)
+    }
+    view.handle("subscription") { data in try await services.subscription(data) }
+    view.handle("annotation") { data in try await services.annotation(data) }
+    view.handle("showSettings") { _ in
+      try checkAccount()
+      present(.settings)
       return true
     }
-    view.handle("articleTools") { data in
-      present(.tools(try record(data).decode().id))
+    view.handle("translateArticle") { data in
+      let id = try record(data).articleID
+      let output = try await store.translateArticle(id)
+      let cached = try record(data)
+      return [
+        "translatedHtml": CacheFiles.inlineImages(output.translatedHtml, record: cached),
+        "bilingualHtml": CacheFiles.inlineImages(output.bilingualHtml, record: cached),
+        "targetLang": store.language,
+      ]
+    }
+    view.handle("shareArticle") { [weak view] data in
+      let item = try record(data).decode()
+      guard let url = URL(string: item.url),
+        ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
+        url.host != nil, let controller = view?.window?.rootViewController
+      else { throw CocoaError(.fileNoSuchFile) }
+      let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+      sheet.popoverPresentationController?.sourceView = view
+      controller.present(sheet, animated: true)
       return true
     }
     view.handle("openOriginal") { data in
@@ -155,6 +189,15 @@ private struct ReaderSurface: UIViewRepresentable {
       }
       var result = row(current)
       result["content"] = CacheFiles.inlineImages(cached.bodyHTML ?? "", record: cached)
+      if let translated = cached.translatedHTML, let bilingual = cached.bilingualHTML,
+        cached.translationLanguage == store.language
+      {
+        result["translation"] = [
+          "translatedHtml": CacheFiles.inlineImages(translated, record: cached),
+          "bilingualHtml": CacheFiles.inlineImages(bilingual, record: cached),
+          "targetLang": store.language,
+        ]
+      }
       return result
     }
     view.handle("changeArticle") { data in

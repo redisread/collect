@@ -490,6 +490,21 @@ final class LibraryStore {
     session = saved
   }
 
+  func translateArticle(_ id: String) async throws -> TranslationResponse {
+    guard let saved = session, let record = records[id], record.owner == saved.account.id,
+      let content = record.bodyHTML else { throw CocoaError(.fileNoSuchFile) }
+    let target = language
+    let result: TranslationResponse = try await api.request("/api/translate", method: "POST",
+      token: saved.token, body: JSONEncoder().encode(["articleId": id, "content": content, "targetLang": target]))
+    guard session?.token == saved.token, records[id] === record, record.bodyHTML == content,
+      language == target else { throw CancellationError() }
+    record.translatedHTML = result.translatedHtml
+    record.bilingualHTML = result.bilingualHtml
+    record.translationLanguage = target
+    try context.save()
+    return result
+  }
+
   func extractArticle(_ id: String) async throws {
     guard let saved = session, let record = records[id] else { throw CocoaError(.fileNoSuchFile) }
     let (_, status) = try await api.raw("/api/articles/\(id)/extract", method: "POST", token: saved.token)
@@ -715,6 +730,7 @@ final class LibraryStore {
               after = page.next
             } while after != nil
           } catch {
+            guard session?.token == saved.token else { throw CancellationError() }
             self.error = "订阅已添加，请下拉刷新获取文章"
           }
         }

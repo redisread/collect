@@ -1,11 +1,11 @@
 import { foreground } from "./appearance";
-import { keymap, cleanup, Scroll, signal, Text, View, type JSX, type ViewRef, type ScrollRef } from "nsh";
+import { keymap, cleanup, fontScale, Scroll, signal, Text, View, type JSX, type ViewRef, type ScrollRef } from "nsh";
 import { Application } from "nsh/desktop";
 export type RenderBody = (body: JSX.Element) => JSX.Element;
 import type { Article, Feed } from "./api";
 import { Action } from "./Action";
 
-export function Reader(props: { renderDocument: (renderBody: RenderBody) => JSX.Element; immediateProgress?: boolean; article: Article; feed?: Feed; onAutoExtract:()=>void; onRef:(ref:ViewRef)=>void; onBack: () => void; onStar: () => void; onLater: () => void; onRead: () => void; onOriginal: () => void; onExtract: () => void; registerFlush: (flush: (() => void) | undefined) => void; onProgress: (id: string, value: number) => Promise<void> }) {
+export function Reader(props: { renderDocument: (renderBody: RenderBody) => JSX.Element; immediateProgress?: boolean; compactToolbar?: boolean; article: Article; feed?: Feed; onAutoExtract:()=>void; onRef:(ref:ViewRef)=>void; onBack: () => void; onStar: () => void; onLater: () => void; onRead: () => void; onOriginal: () => void; onExtract: () => void; registerFlush: (flush: (() => void) | undefined) => void; onProgress: (id: string, value: number) => Promise<void> }) {
   const id = props.article.id;
   const percent = signal(props.article.readingProgress ?? 0);
   let scroller: ScrollRef | undefined;
@@ -44,8 +44,7 @@ export function Reader(props: { renderDocument: (renderBody: RenderBody) => JSX.
   props.registerFlush(flush);
   cleanup(Application.on("quit", flush));
   cleanup(() => { void flush(); props.registerFlush(undefined); });
-  return <View style={{ flex: 1, gap: 8 }}>
-    <View style={{ flexDirection: "row", flexWrap:"wrap", gap: 8, alignItems: "center" }}>
+  function toolbar() { return <View style={{ flexDirection: "row", flexWrap:"wrap", gap: 8, alignItems: "center" }}>
       <Action onRef={props.onRef} label="返回列表" onPress={props.onBack} />
       <Action label={props.article.isStarred ? "取消收藏" : "收藏"} onPress={props.onStar} />
       <Action label={props.article.isReadLater ? "移出稍后读" : "加入稍后读"} onPress={props.onLater} />
@@ -53,9 +52,14 @@ export function Reader(props: { renderDocument: (renderBody: RenderBody) => JSX.
       <Action label="打开原文" onPress={props.onOriginal} /><Action label="提取正文" onPress={props.onExtract} />
       <If when={!!props.feed}><Action label={props.feed?.autoExtract ? "已启用自动抓取原文" : "为此订阅源自动抓取原文"} onPress={props.onAutoExtract}/></If>
       <Text style={{ color: foreground() }}>{percent()}%</Text>
-    </View>
+    </View>; }
+  return <View style={{ flex: 1, gap: 8 }}>
+    <If when={!!props.compactToolbar && fontScale() > 1.3}
+      else={toolbar()}>
+      <Scroll testID="reader-toolbar" style={{height: 145}}>{toolbar()}</Scroll>
+    </If>
     {props.renderDocument(body => (
-    <Scroll style={{ flex: 1 }} ref={ref => { scroller = ref; restorePosition(); }}
+    <Scroll style={{ flex: 1 }} ref={ref => { scroller = ref; restoredRange = -1; restorePosition(); }}
       onLayout={({ bounds }) => { viewport = bounds.size.height; restorePosition(); }}
       onWheel={() => { expectedOffset = undefined; }}
       onScrollDragStart={() => { expectedOffset = undefined; }}
