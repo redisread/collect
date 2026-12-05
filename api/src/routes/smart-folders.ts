@@ -1,3 +1,5 @@
+import { compactArticle } from "../lib/compact-article";
+import { compactArticleColumns, legacyArticleColumns } from "../lib/article-list";
 import { articleOrder, readArticleOrder } from "../lib/article-order";
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
@@ -191,28 +193,20 @@ smartFoldersRoute.get("/:id/articles", async (c) => {
     const userFeeds = db.select({ id: feeds.id }).from(feeds).where(eq(feeds.userId, userId));
 
     const orderBy = articleOrder(await readArticleOrder(db, userId));
-    const articleList = await db
-      .select({
-        id: articles.id,
-        feedId: articles.feedId,
-        title: articles.title,
-        url: articles.url,
-        summary: articles.summary,
-        content: articles.content,
-        author: articles.author,
-        imageUrl: articles.imageUrl,
-        publishedAt: articles.publishedAt,
-        isRead: articles.isRead,
-        isStarred: articles.isStarred,
-        isReadLater: articles.isReadLater,
-        createdAt: articles.createdAt,
-      })
-      .from(articles)
+    const compact = c.req.query("view") === "compact";
+    const ruleFields = new Set(compact && Array.isArray(rules?.conditions) ? rules.conditions.map(rule => rule?.field) : []);
+    const candidates = compact ? db.select({
+      ...compactArticleColumns,
+      ...(ruleFields.has("content") && { content: articles.content }),
+      ...(ruleFields.has("summary") && { summary: articles.summary }),
+      ...(ruleFields.has("author") && { author: articles.author }),
+    }) : db.select(legacyArticleColumns);
+    const articleList = await candidates.from(articles)
       .where(inArray(articles.feedId, userFeeds))
       .orderBy(...orderBy);
 
     // 实时过滤匹配规则的文章
-    const matchedArticles = articleList.filter((article) => matchSmartFolder(article as Article, rules));
+    const matchedArticles = articleList.filter((article) => matchSmartFolder(article, rules));
 
     // 分页
     const total = matchedArticles.length;
@@ -222,7 +216,7 @@ smartFoldersRoute.get("/:id/articles", async (c) => {
     return c.json({
       success: true,
       data: {
-        articles: paginatedArticles,
+        articles: compact ? paginatedArticles.map(compactArticle) : paginatedArticles,
         total,
         page,
         pageSize,
@@ -239,8 +233,10 @@ smartFoldersRoute.get("/:id/articles", async (c) => {
   }
 });
 
+type RuleArticle = Pick<Article, "title" | "feedId"> & Partial<Pick<Article, "author" | "summary" | "content">>;
+
 // 规则匹配逻辑
-function matchSmartFolder(article: Article, rules: SmartFolderRules): boolean {
+function matchSmartFolder(article: RuleArticle, rules: SmartFolderRules): boolean {
   if (!rules.conditions || rules.conditions.length === 0) return true;
 
   const results = rules.conditions.map((condition) => {
@@ -272,7 +268,7 @@ function matchSmartFolder(article: Article, rules: SmartFolderRules): boolean {
 }
 
 // 获取字段值
-function getFieldValue(article: Article, field: string): string | undefined {
+function getFieldValue(article: RuleArticle, field: string): string | undefined {
   switch (field) {
     case "title":
       return article.title;
