@@ -1,6 +1,6 @@
 import { cleanup, Scroll, signal, Text, View, type ScrollRef } from "nsh";
 import { Application } from "nsh/desktop";
-import { TextView } from "nsh/base";
+import { ArticleDocument } from "./ArticleDocument";
 import type { Article } from "./api";
 import { Action } from "./Action";
 
@@ -43,6 +43,7 @@ export function Reader(props: { article: Article; onBack: () => void; onStar: ()
       <Action label={props.article.isStarred ? "取消收藏" : "收藏"} onPress={props.onStar} />
       <Text>{percent()}%</Text>
     </View>
+    <ArticleDocument article={props.article} renderBody={body => (
     <Scroll style={{ flex: 1 }} ref={ref => { scroller = ref; restorePosition(); }}
       onLayout={({ bounds }) => { viewport = bounds.size.height; restorePosition(); }}
       onWheel={() => { expectedOffset = undefined; }}
@@ -64,10 +65,9 @@ export function Reader(props: { article: Article; onBack: () => void; onStar: ()
       }}>
       <View style={{ gap: 16 }} onLayout={({ bounds }) => { content = bounds.size.height; restorePosition(); }}>
         <Text style={{ fontSize: 24, fontWeight: "bold" }}>{props.article.title}</Text>
-        <If when={!!props.article.content} else={<Text style={{ fontSize: 17 }}>{props.article.contentText || props.article.summary || "暂无正文"}</Text>}>
-          <TextView html={props.article.content ?? ""} />
-        </If>
+        {body}
       </View>
     </Scroll>
+    )} />
   </View>;
 }
