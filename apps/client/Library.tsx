@@ -34,11 +34,12 @@ export function Library(props: { onExpired: () => void; onLogout: () => void }) 
   function saveProgress(id: string, value: number, replayedKeys: string[] = []) {
     // Each write owns its key. A slow response in another tab cannot delete this revision.
     const key = progressPrefix(id) + Date.now() + ":" + crypto.randomUUID();
+    const superseded = Storage.keys().then(keys => keys.filter(record => record.startsWith(progressPrefix(id)) && record <= key)).catch(() => []);
     const stored = Storage.setItem(key, String(value)).catch(() => {});
     writes = writes.then(async () => {
       await stored;
       await api.progress(id, value);
-      await Promise.all([key, ...replayedKeys].map(record => Storage.removeItem(record)));
+      await Promise.all([...new Set([key, ...replayedKeys, ...await superseded])].map(record => Storage.removeItem(record)));
     }).catch(cause => failed(cause, "阅读进度保存失败"));
     return writes;
   }
