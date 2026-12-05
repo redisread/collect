@@ -218,23 +218,14 @@ struct ReaderArticleView: View {
   }
 
   private func extract() {
-    guard operation == nil, let session = store.session else { return }
+    guard operation == nil, store.session != nil else { return }
     message = nil
     operation = .extraction
     Task {
       defer { operation = nil }
       do {
-        let (_, status) = try await store.api.raw(
-          "/api/articles/\(articleID)/extract", method: "POST", token: session.token)
-        guard (200..<300).contains(status) else {
-          throw APIError(status: status, message: "全文提取失败")
-        }
-        guard store.session?.token == session.token else { return }
-        store.records[articleID]?.bodyHTML = nil
-        store.records[articleID]?.translatedHTML = nil
-        store.records[articleID]?.bilingualHTML = nil
+        try await store.extractArticle(articleID)
         mode = 0
-        try await store.prepareArticle(articleID, extract: true)
         message = "全文提取完成"
       } catch { message = error.localizedDescription }
     }

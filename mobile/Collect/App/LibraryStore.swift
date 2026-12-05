@@ -12,6 +12,8 @@ final class LibraryStore {
   var feeds: [FeedDTO] = []
   var folders: [FolderDTO] = []
   var activeFeeds: [FeedDTO] { feeds.filter { $0.unsubscribedAt == nil } }
+  private(set) var catalogRevision = 0
+  @ObservationIgnored private var progressUpload: Task<Void, Never>?
   var status = ""
   var error: String?
   var conflicts: [String] = []
@@ -115,6 +117,7 @@ final class LibraryStore {
         ? (leftDate ?? .distantPast) < (rightDate ?? .distantPast)
         : (leftDate ?? .distantPast) > (rightDate ?? .distantPast)
     }
+    catalogRevision &+= 1
     let last = stored.filter { $0.readAt != nil }.max {
       ($0.readAt ?? .distantPast) < ($1.readAt ?? .distantPast)
     }
@@ -154,24 +157,41 @@ final class LibraryStore {
   }
 
   func change(_ id: String, field: ArticleField, value: Int) {
-    guard let owner = session?.account.id, let record = records[id] else { return }
-    do {
-      let original = try record.decode()
-      guard articles.first(where: { $0.id == id })?.value(for: field) != value else { return }
-      if let existing = try pending(owner).first(where: {
-        $0.articleID == id && $0.field == field.rawValue
-      }) {
-        existing.value = value
-      } else {
-        context.insert(
-          PendingChange(
-            owner: owner, articleID: id, field: field, value: value,
-            version: original.version(for: field)))
-      }
-      if field == .isRead && value == 1 { record.readAt = .now }
-      try context.save()
+    do { try saveChange(id, field: field, value: value) }
+    catch { self.error = error.localizedDescription }
+  }
+
+  func saveChange(_ id: String, field: ArticleField, value: Int) throws {
+    guard let owner = session?.account.id, let record = records[id], record.owner == owner,
+      let index = articles.firstIndex(where: { $0.id == id })
+    else { throw CocoaError(.fileNoSuchFile) }
+    guard articles[index].value(for: field) != value else { return }
+    let fieldName = field.rawValue
+    let changes = FetchDescriptor<PendingChange>(predicate: #Predicate {
+      $0.owner == owner && $0.articleID == id && $0.field == fieldName
+    })
+    if let existing = try context.fetch(changes).first {
+      existing.value = value
+    } else {
+      context.insert(PendingChange(owner: owner, articleID: id, field: field, value: value,
+        version: try record.decode().version(for: field)))
+    }
+    if field == .isRead && value == 1 { record.readAt = .now }
+    try context.save()
+    if field == .readingProgress {
+      articles[index].set(field, value: value)
+    } else {
       try reloadLocal()
-    } catch { self.error = error.localizedDescription }
+    }
+  }
+
+  func scheduleProgressUpload() {
+    progressUpload?.cancel()
+    let account = session?.account.id
+    progressUpload = Task {
+      do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+      if account == session?.account.id { await uploadPending() }
+    }
   }
 
   private func flush(_ saved: SavedSession) async throws {
@@ -468,6 +488,17 @@ final class LibraryStore {
     let saved = SavedSession(token: token, account: account)
     try SessionVault.save(saved)
     session = saved
+  }
+
+  func extractArticle(_ id: String) async throws {
+    guard let saved = session, let record = records[id] else { throw CocoaError(.fileNoSuchFile) }
+    let (_, status) = try await api.raw("/api/articles/\(id)/extract", method: "POST", token: saved.token)
+    guard (200..<300).contains(status) else { throw APIError(status: status, message: "全文提取失败") }
+    guard session?.token == saved.token, records[id] === record else { throw CancellationError() }
+    record.bodyHTML = nil
+    record.translatedHTML = nil
+    record.bilingualHTML = nil
+    try await prepareArticle(id, extract: true)
   }
 
   func prepareArticle(_ id: String, extract: Bool = false) async throws {

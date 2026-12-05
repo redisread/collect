@@ -2,10 +2,10 @@ name: Check iPhone App
 on:
   pull_request:
     branches: [main]
-    paths: ['mobile/**', '.github/workflows/mobile.yml']
+    paths: ['mobile/**', 'apps/client/**', 'apps/iphone/**', '.github/workflows/mobile.yml']
   push:
     branches: [main]
-    paths: ['mobile/**', '.github/workflows/mobile.yml']
+    paths: ['mobile/**', 'apps/client/**', 'apps/iphone/**', '.github/workflows/mobile.yml']
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
@@ -18,6 +18,8 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
+      - name: Prepare shared reader and native SDK
+        run: mobile/scripts/prepare-nsh.sh
       - name: Select iPhone simulator
         run: |
           xcodebuild -version
