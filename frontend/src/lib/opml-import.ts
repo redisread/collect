@@ -16,6 +16,10 @@ export interface ImportJob extends ImportSummary {
     status: "ready" | "pending" | "processing" | "imported" | "skipped" | "failed"; message: string | null }[];
 }
 
+export class OpmlRequestError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
 export async function opmlRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
   const controller = new AbortController();
   const cancel = () => controller.abort();
@@ -25,7 +29,7 @@ export async function opmlRequest<T>(path: string, options: RequestInit = {}): P
   try {
     const response = await fetch("/api/opml" + path, { credentials: "include", cache: "no-store", ...options, signal: controller.signal });
     const result = await response.json().catch(() => null) as { success: boolean; data: T; error?: string } | null;
-    if (!response.ok || !result?.success) throw new Error(typeof result?.error === "string" ? result.error : "导入请求失败，请稍后重试");
+    if (!response.ok || !result?.success) throw new OpmlRequestError(response.status, typeof result?.error === "string" ? result.error : "导入请求失败，请稍后重试");
     return result.data;
   } catch (error) {
     if (controller.signal.aborted && !options.signal?.aborted) throw new Error("请求超时，请重新读取任务确认结果");
