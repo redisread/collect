@@ -8,6 +8,15 @@ export interface Article {
   summary?: string | null;
 }
 
+export interface TextAnchor { start: string; end: string; text: string }
+export interface Annotation {
+  id: string;
+  type: "highlight" | "note";
+  content: string;
+  textRange: string | TextAnchor | null;
+  color?: string | null;
+}
+
 export interface Feed {
   id: string;
   title: string;
@@ -44,6 +53,16 @@ export const api = {
   feeds: () => data<Feed[]>("feeds"),
   list: (feedId: string, page: number) =>
     data<{ articles: Article[]; total: number }>("articles?page=" + page + (feedId ? "&feedId=" + encodeURIComponent(feedId) : "")),
+  annotations: (id: string) => data<Annotation[]>("annotations/article/" + encodeURIComponent(id)),
+  createAnnotation: (articleId: string, type: Annotation["type"], content: string, textRange: TextAnchor) =>
+    data<Annotation>("annotations", "POST", { articleId, type, content, textRange }),
+  deleteAnnotation: (id: string) => data<{ id: string }>("annotations/" + encodeURIComponent(id), "DELETE"),
+  translate: async (articleId: string, content: string) => {
+    const settings = await data<{ translationTargetLanguage: string }>("settings");
+    return data<{ bilingualHtml: string; targetLang: string }>("translate", "POST", {
+      articleId, content, targetLang: settings.translationTargetLanguage,
+    });
+  },
   detail: (id: string) => data<Article>("articles/" + encodeURIComponent(id)),
   progress: (id: string, progress: number) => data<Article>("articles/" + encodeURIComponent(id) + "/progress", "PUT", { progress }, true),
   star: (article: Article) => data<Article>("articles/" + encodeURIComponent(article.id), "PUT", { isStarred: !article.isStarred }),
