@@ -13,7 +13,8 @@ export function Opml(props: { onImported: () => void }) {
   const details = signal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
-  cleanup(() => { generation++; clearTimeout(timer); });
+  let alive = true;
+  cleanup(() => { alive = false; generation++; clearTimeout(timer); });
 
   async function perform(action: () => Promise<ImportJob | null>) {
     if (busy()) return;
@@ -42,6 +43,7 @@ export function Opml(props: { onImported: () => void }) {
   function history() {
     return perform(async () => {
       const recent = await opmlRequest<ImportSummary[]>("/jobs");
+      if (!alive) return null;
       jobs.set(recent);
       return recent[0] ? opmlRequest<ImportJob>("/jobs/" + encodeURIComponent(recent[0].id)) : null;
     });
@@ -50,9 +52,10 @@ export function Opml(props: { onImported: () => void }) {
   function preview() {
     return perform(async () => {
       const [picked] = await Picker.pickFiles({ filters: [{ name: "OPML", extensions: ["opml", "xml"] }], maxSize: 2 * 1024 * 1024 });
-      if (!picked) return null;
+      if (!alive || !picked) return null;
       if (!picked.file) throw new Error("文件不能超过 2 MB");
       const xml = await readOpmlFile(picked.file);
+      if (!alive) return null;
       return opmlRequest("/preview?fileName=" + encodeURIComponent(picked.name), { method: "POST", headers: { "Content-Type": "application/xml" }, body: xml });
     });
   }
