@@ -1,3 +1,5 @@
+import type { CompactArticle } from "../../api/src/lib/article-list";
+export type { CompactArticle } from "../../api/src/lib/article-list";
 import type { SmartFolderRules } from "../../api/src/db/schema";
 import type { Route } from "./navigation";
 
@@ -103,7 +105,7 @@ export const api = {
     data<SmartGroup>(id ? "smart-folders/" + encodeURIComponent(id) : "smart-folders", id ? "PUT" : "POST", { name, rules }),
   removeGroup: (id: string) => data("smart-folders/" + encodeURIComponent(id), "DELETE"),
   list: (source: Route, page: number) => {
-    const params = new URLSearchParams({ page: String(page) });
+    const params = new URLSearchParams({ page: String(page), view: "compact" });
     if (source.feed) params.set("feedId", source.feed);
     if (source.folder) params.set("folderId", source.folder);
     if (source.searchFilter || source.starred) params.set("filter", source.searchFilter || "starred");
@@ -111,7 +113,7 @@ export const api = {
     if (source.query) params.set("q", source.query);
     const path = source.group ? "smart-folders/" + encodeURIComponent(source.group) + "/articles" :
       source.query ? "articles/search" : "articles";
-    return data<{ articles: Article[]; total: number }>(path + "?" + params);
+    return data<{ articles: CompactArticle[]; total: number }>(path + "?" + params);
   },
   annotations: (id: string) => data<Annotation[]>("annotations/article/" + encodeURIComponent(id)),
   createAnnotation: (articleId: string, type: Annotation["type"], content: string, textRange: TextAnchor) =>
@@ -119,6 +121,6 @@ export const api = {
   deleteAnnotation: (id: string) => data<{ id: string }>("annotations/" + encodeURIComponent(id), "DELETE"),
   detail: (id: string) => data<Article>("articles/" + encodeURIComponent(id)),
   progress: (id: string, progress: number) => data<Pick<Article, "id" | "readingProgress">>("articles/" + encodeURIComponent(id) + "/progress?view=progress", "PUT", { progress }, true),
-  flag: (article: Article, field: "isRead" | "isStarred" | "isReadLater") => data<Article>("articles/" + encodeURIComponent(article.id), "PUT", { [field]: !article[field] }),
+  flag: (article: CompactArticle, field: "isRead" | "isStarred" | "isReadLater") => data<Article>("articles/" + encodeURIComponent(article.id), "PUT", { [field]: !article[field] }),
   extract: (id: string) => data<Pick<Article,"content">>("articles/" + encodeURIComponent(id) + "/extract", "POST", {}),
 };

@@ -1,6 +1,6 @@
 import { foreground } from "./appearance";
 import { cleanup, keymap, Scroll, signal, colorScheme, Storage, Text, UrlScheme, View, windowSize } from "nsh";
-import { api, type Article, type Feed, type Folder, type SmartGroup, RequestError } from "./api";
+import { api, type Article, type CompactArticle, type Feed, type Folder, type SmartGroup, RequestError } from "./api";
 import { ArticleRow } from "./ArticleRow";
 import { openUrl, PanResponder, type ViewRef } from "nsh";
 import { Action } from "./Action";
@@ -23,7 +23,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   let returnFocus = "";
   const removedIndex = signal<number | null>(null);
   const folders = signal<Folder[]>([]);
-  const articles = signal<Article[]>([]);
+  const articles = signal<CompactArticle[]>([]);
   const active = signal<Article | null>(null);
   const total = signal(0);
   const loading = signal(false);
@@ -199,14 +199,15 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     }
   }
 
-  async function flag(field: "isRead" | "isStarred" | "isReadLater", item = active()) {
+  async function flag(field: "isRead" | "isStarred" | "isReadLater", item: CompactArticle | null = active()) {
     if (!item || savingStar) return;
     savingStar = true;
     try {
       const saved = await api.flag(item, field);
       if (!alive) return;
       if (active()?.id === saved.id) active.set(saved);
-      articles.update(rows => rows.map(row => row.id === saved.id ? saved : row));
+      const { id, feedId, title, isRead, isStarred, isReadLater } = saved;
+      articles.update(rows => rows.map(row => row.id === id ? { id, feedId, title, isRead, isStarred, isReadLater } : row));
       if (route().starred || route().searchFilter) {
         const ticket = generation;
         const previousIndex = articles().findIndex(row => row.id === saved.id);

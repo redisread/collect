@@ -1,3 +1,4 @@
+import { compactArticle, compactArticleColumns, legacyArticleColumns } from "../lib/article-list";
 import { articleOrder, readArticleOrder } from "../lib/article-order";
 import { automaticallyExtract } from "../lib/automatic-extraction";
 import { articleExpiry } from "../lib/article-retention";
@@ -88,7 +89,7 @@ articlesRoute.get("/", async (c) => {
 
     const [articleList, countResult] = await Promise.all([
       db
-        .select({
+        .select(c.req.query("view") === "compact" ? compactArticleColumns : {
           expiresAt: articleExpiry(),
           id: articles.id,
           feedId: articles.feedId,
@@ -519,6 +520,7 @@ articlesRoute.get("/search", async (c) => {
     }
 
     const db = getDb(c.env.DB);
+    const compact = c.req.query("view") === "compact";
     const searchKeyword = query.trim();
 
     const scope = [eq(feeds.userId, userId)];
@@ -545,23 +547,11 @@ articlesRoute.get("/search", async (c) => {
     const offset = (page - 1) * pageSize;
     const orderBy = articleOrder(await readArticleOrder(db, userId));
 
+    const candidates = compact
+      ? db.select({ ...compactArticleColumns, summary: articles.summary, content: articles.content })
+      : db.select(legacyArticleColumns);
     const [articleList, countResult] = await Promise.all([
-      db
-        .select({
-          id: articles.id,
-          feedId: articles.feedId,
-          title: articles.title,
-          url: articles.url,
-          summary: articles.summary,
-          content: articles.content,
-          author: articles.author,
-          imageUrl: articles.imageUrl,
-          publishedAt: articles.publishedAt,
-          isRead: articles.isRead,
-          isStarred: articles.isStarred,
-          isReadLater: articles.isReadLater,
-          createdAt: articles.createdAt,
-        })
+      candidates
         .from(articles)
         .where(where)
         .orderBy(...orderBy)
@@ -570,19 +560,19 @@ articlesRoute.get("/search", async (c) => {
       db.select({ count: sql<number>`count(*)` }).from(articles).where(where),
     ]);
 
-    const highlightedArticles = articleList.map((article) => ({
+    const ranked = articleList.map(article => ({ article, matchScore: calculateMatchScore(article, query) }));
+    ranked.sort((a, b) => b.matchScore - a.matchScore);
+    const results = compact ? ranked.map(({ article }) => compactArticle(article)) : ranked.map(({ article, matchScore }) => ({
       ...article,
       highlightedTitle: highlightText(article.title, query),
       highlightedSummary: article.summary ? highlightText(article.summary, query) : null,
-      matchScore: calculateMatchScore(article as Article, query),
+      matchScore,
     }));
-
-    highlightedArticles.sort((a, b) => b.matchScore - a.matchScore);
 
     return c.json({
       success: true,
       data: {
-        articles: highlightedArticles,
+        articles: results,
         total: countResult[0]?.count ?? 0,
         page,
         pageSize,
@@ -628,7 +618,7 @@ function escapeRegExp(string: string): string {
   return string.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function calculateMatchScore(article: typeof articles.$inferSelect, keyword: string): number {
+function calculateMatchScore(article: Pick<Article, "title" | "summary" | "content">, keyword: string): number {
   const lowerKeyword = keyword.toLowerCase();
   let score = 0;
   if (article.title?.toLowerCase().includes(lowerKeyword)) {

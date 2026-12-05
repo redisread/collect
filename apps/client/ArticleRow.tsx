@@ -1,9 +1,9 @@
 import { foreground, keyboardFocusRing } from "./appearance";
 import { PanResponder, Text, View, colorScheme, type ViewRef } from "nsh";
-import type { Article } from "./api";
+import type { CompactArticle } from "./api";
 
 export function ArticleRow(props: {
-  article: Article;
+  article: CompactArticle;
   source?: string;
   selected?: boolean;
   onRef: (ref: ViewRef) => void;
