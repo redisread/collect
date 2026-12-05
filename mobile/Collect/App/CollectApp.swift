@@ -22,7 +22,7 @@ struct CollectApp: App {
       let container = try ModelContainer(
         for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: preview))
       guard let value = Bundle.main.object(forInfoDictionaryKey: "CollectAPIURL") as? String,
-        let url = URL(string: value), url.scheme == "https"
+        let url = URL(string: value), Self.validServiceURL(url)
       else {
         throw APIError(status: 0, message: "应用的服务地址配置无效")
       }
@@ -53,12 +53,19 @@ struct CollectApp: App {
     }
   }
 
+  private static func validServiceURL(_ url: URL) -> Bool {
+    #if DEBUG && targetEnvironment(simulator)
+      if url.scheme == "http", ["localhost", "127.0.0.1", "::1"].contains(url.host ?? "") { return true }
+    #endif
+    return url.scheme == "https"
+  }
+
   var body: some Scene {
     WindowGroup {
       Group {
         if let store {
           Group {
-            if store.session != nil { LibraryView() } else { AuthenticationView() }
+            if let owner = store.session?.account.id { NshReaderScreen(owner: owner).id(owner) } else { AuthenticationView() }
           }
           .environment(store)
           .task {

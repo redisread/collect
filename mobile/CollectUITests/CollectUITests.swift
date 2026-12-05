@@ -1,6 +1,91 @@
 import XCTest
 
 final class CollectUITests: XCTestCase {
+  @MainActor private func openLibrary(_ app: XCUIApplication) {
+    app.launch()
+    let entry = app.buttons["订阅与设置"]
+    XCTAssertTrue(entry.waitForExistence(timeout: 10))
+    entry.tap()
+  }
+
+  @MainActor func testOfflineRoundTrip() async throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["COLLECT_OFFLINE_FIXTURE"] == "1",
+      "Run mobile/scripts/test-offline.sh with a fresh simulator.")
+    func control(_ route: String, method: String = "GET") async throws -> [String: Any] {
+      var request = URLRequest(url: URL(string: "http://127.0.0.1:18685/" + route)!)
+      request.httpMethod = method
+      let (data, response) = try await URLSession.shared.data(for: request)
+      XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+      return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+    let fixture = try await control("fixture")
+    let app = XCUIApplication()
+    app.launch()
+    let email = app.textFields["邮箱"]
+    XCTAssertTrue(email.waitForExistence(timeout: 10))
+    email.tap()
+    email.typeText(try XCTUnwrap(fixture["email"] as? String))
+    app.secureTextFields["密码"].tap()
+    app.secureTextFields["密码"].typeText(try XCTUnwrap(fixture["password"] as? String))
+    app.buttons["登录"].tap()
+    let article = app.buttons["Offline reader fixture"]
+    XCTAssertTrue(article.waitForExistence(timeout: 20), app.debugDescription)
+    article.tap()
+    let favorite = app.buttons["收藏"]
+    XCTAssertTrue(favorite.waitForExistence(timeout: 10), app.debugDescription)
+    let id = try XCTUnwrap(fixture["id"] as? String)
+    var cache = try await control("cache")
+    for _ in 0..<60 where cache["imageCached"] as? Bool != true {
+      try await Task.sleep(for: .milliseconds(500))
+      cache = try await control("cache")
+    }
+    XCTAssertEqual(cache["imageCached"] as? Bool, true)
+    XCTAssertEqual(cache["widgetArticle"] as? String, id)
+    _ = try await control("offline", method: "POST")
+    favorite.tap()
+    XCTAssertTrue(app.buttons["取消收藏"].waitForExistence(timeout: 5))
+    let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+    start.press(forDuration: 0.15, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)))
+    let progress = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[1-9][0-9]*%")).firstMatch
+    XCTAssertTrue(progress.waitForExistence(timeout: 5), app.debugDescription)
+    let expected = try XCTUnwrap(Int(progress.label.dropLast()))
+    let before = try await control("article")
+    XCTAssertEqual(before["isStarred"] as? Bool, false)
+    XCTAssertEqual(before["readingProgress"] as? Int ?? 0, 0)
+    app.terminate()
+    app.launch()
+    let saved = app.buttons["★ Offline reader fixture"]
+    XCTAssertTrue(saved.waitForExistence(timeout: 10), app.debugDescription)
+    app.open(URL(string: "collect://article/\(id)")!)
+    XCTAssertTrue(app.staticTexts["\(expected)%"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["取消收藏"].exists)
+    _ = try await control("online", method: "POST")
+    app.buttons["返回列表"].tap()
+    app.buttons["同步"].tap()
+    var result = try await control("article")
+    for _ in 0..<20 where result["isStarred"] as? Bool != true || result["readingProgress"] as? Int != expected {
+      try await Task.sleep(for: .milliseconds(500))
+      result = try await control("article")
+    }
+    XCTAssertEqual(result["isStarred"] as? Bool, true)
+    XCTAssertEqual(result["readingProgress"] as? Int, expected)
+  }
+
+  @MainActor func testSharedReader() {
+    let app = XCUIApplication()
+    app.launchArguments = ["--ui-testing"]
+    app.launch()
+    let article = app.buttons["给阅读留一点时间"]
+    XCTAssertTrue(article.waitForExistence(timeout: 15), app.debugDescription)
+    article.tap()
+    let favorite = app.buttons["收藏"]
+    XCTAssertTrue(favorite.waitForExistence(timeout: 10), app.debugDescription)
+    favorite.tap()
+    XCTAssertTrue(app.buttons["取消收藏"].waitForExistence(timeout: 5))
+    app.buttons["返回列表"].tap()
+    XCTAssertTrue(app.buttons["★ 给阅读留一点时间"].waitForExistence(timeout: 5))
+  }
+
   @MainActor func testReaderActionsLight() {
     verifyReaderActions(appearance: "light")
   }
@@ -15,7 +100,7 @@ final class CollectUITests: XCTestCase {
       "--ui-testing", "-appearance", "light",
       "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
     ]
-    app.launch()
+    openLibrary(app)
     XCTAssertTrue(app.buttons["未读, 1"].waitForExistence(timeout: 10))
     app.buttons["未读, 1"].tap()
     let article = app.staticTexts["给阅读留一点时间"]
@@ -45,7 +130,7 @@ final class CollectUITests: XCTestCase {
   @MainActor private func verifyReaderActions(appearance: String) {
     let app = XCUIApplication()
     app.launchArguments = ["--ui-testing", "-appearance", appearance]
-    app.launch()
+    openLibrary(app)
     XCTAssertTrue(app.buttons["unclassified-folder"].waitForExistence(timeout: 10))
     app.buttons["unclassified-folder"].tap()
     let article = app.staticTexts["给阅读留一点时间"]
@@ -84,7 +169,7 @@ final class CollectUITests: XCTestCase {
   @MainActor func testManagementSearchMoveAndUnsubscribe() {
     let app = XCUIApplication()
     app.launchArguments = ["--ui-testing"]
-    app.launch()
+    openLibrary(app)
     XCTAssertTrue(app.buttons["manage-subscriptions"].waitForExistence(timeout: 10))
     app.buttons["manage-subscriptions"].tap()
     let search = app.searchFields.firstMatch
@@ -114,7 +199,7 @@ final class CollectUITests: XCTestCase {
   @MainActor func testAddSubscriptionIntoFolder() {
     let app = XCUIApplication()
     app.launchArguments = ["--ui-testing"]
-    app.launch()
+    openLibrary(app)
     XCTAssertTrue(app.buttons["manage-subscriptions"].waitForExistence(timeout: 10))
     app.buttons["manage-subscriptions"].tap()
     app.buttons["open-add-subscription"].tap()
@@ -134,7 +219,7 @@ final class CollectUITests: XCTestCase {
   @MainActor func testCreateRenameAndReorderFolders() {
     let app = XCUIApplication()
     app.launchArguments = ["--ui-testing"]
-    app.launch()
+    openLibrary(app)
     XCTAssertTrue(app.buttons["manage-subscriptions"].waitForExistence(timeout: 10))
     app.buttons["manage-subscriptions"].tap()
     app.buttons["管理文件夹"].tap()
@@ -165,7 +250,7 @@ final class CollectUITests: XCTestCase {
   @MainActor func testSettingsToolbarEntry() {
     let app = XCUIApplication()
     app.launchArguments = ["--ui-testing"]
-    app.launch()
+    openLibrary(app)
     let settings = app.buttons["settings-button"]
     XCTAssertTrue(settings.waitForExistence(timeout: 10))
     XCTAssertLessThan(settings.frame.midX, app.frame.midX)
@@ -185,7 +270,7 @@ final class CollectUITests: XCTestCase {
   @MainActor func testFolderNavigationAndExpansion() {
     let app = XCUIApplication()
     app.launchArguments = ["--ui-testing"]
-    app.launch()
+    openLibrary(app)
     let folder = app.buttons["folder-test-folder"]
     XCTAssertTrue(folder.waitForExistence(timeout: 10))
     folder.tap()
@@ -222,7 +307,7 @@ final class CollectUITests: XCTestCase {
   @MainActor func testLightAppearanceAndBulkRead() {
     let app = XCUIApplication()
     app.launchArguments = ["--ui-testing", "-appearance", "light"]
-    app.launch()
+    openLibrary(app)
     XCTAssertTrue(app.navigationBars["Collect"].waitForExistence(timeout: 10))
     app.buttons["unclassified-folder-expand"].tap()
     app.staticTexts["阅读笔记"].tap()
@@ -245,7 +330,7 @@ final class CollectUITests: XCTestCase {
   @MainActor func testSubscriptionManagementEntry() {
     let app = XCUIApplication()
     app.launchArguments = ["--ui-testing"]
-    app.launch()
+    openLibrary(app)
     XCTAssertTrue(app.navigationBars["Collect"].waitForExistence(timeout: 10))
     app.buttons["unclassified-folder-expand"].tap()
     app.staticTexts["阅读笔记"].press(forDuration: 1)
@@ -261,7 +346,7 @@ final class CollectUITests: XCTestCase {
   @MainActor func testRestoresReadingProgress() {
     let app = XCUIApplication()
     app.launchArguments = ["--ui-testing", "--resume-reading"]
-    app.launch()
+    openLibrary(app)
     XCTAssertTrue(app.navigationBars["Collect"].waitForExistence(timeout: 10))
     app.buttons["unclassified-folder"].tap()
     XCTAssertTrue(app.staticTexts["给阅读留一点时间"].waitForExistence(timeout: 10))
@@ -277,7 +362,7 @@ final class CollectUITests: XCTestCase {
   @MainActor func testReaderAndUnclassifiedNavigation() {
     let app = XCUIApplication()
     app.launchArguments = ["--ui-testing"]
-    app.launch()
+    openLibrary(app)
     XCTAssertTrue(app.navigationBars["Collect"].waitForExistence(timeout: 10))
     app.buttons["unclassified-folder"].tap()
     XCTAssertFalse(app.staticTexts["目录中的文章"].exists)
@@ -299,7 +384,7 @@ extension CollectUITests {
   @MainActor func testNextArticleUsesSourceOrderAndReturnsToList() {
     let app = XCUIApplication()
     app.launchArguments = ["--ui-testing", "-appearance", "light"]
-    app.launch()
+    openLibrary(app)
     XCTAssertTrue(app.buttons["全部文章, 2"].waitForExistence(timeout: 10))
     app.buttons["全部文章, 2"].tap()
     app.staticTexts["给阅读留一点时间"].tap()
@@ -316,7 +401,7 @@ extension CollectUITests {
   @MainActor func testAppearanceAndSortSettings() {
     let app = XCUIApplication()
     app.launchArguments = ["--ui-testing"]
-    app.launch()
+    openLibrary(app)
     XCTAssertTrue(app.buttons["settings-button"].waitForExistence(timeout: 10))
     app.buttons["settings-button"].tap()
     let dark = app.buttons["appearance-dark"]

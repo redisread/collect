@@ -1,0 +1,6 @@
+{
+  "name": "Collect",
+  "id": "com.example.collect.reader",
+  "entry": "App.tsx",
+  "capabilities": { "host": ["library", "openArticle", "changeArticle", "refresh", "showLibrary", "articleTools", "openOriginal", "extractArticle", "enableExtraction"] }
+}

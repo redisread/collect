@@ -20,7 +20,12 @@ targets:
   Collect:
     type: application
     platform: iOS
-    sources: [Collect, Shared]
+    sources:
+      - Collect
+      - Shared
+      - path: build/ReaderBundle
+        type: folder
+        buildPhase: resources
     settings:
       base:
         TARGETED_DEVICE_FAMILY: '1'
@@ -42,6 +47,8 @@ targets:
       properties:
         com.apple.security.application-groups: [$(COLLECT_APP_GROUP)]
     dependencies:
+      - framework: build/nsh-embed-ios/NativeShell.xcframework
+        embed: false
       - target: CollectWidgets
   CollectWidgets:
     type: app-extension
