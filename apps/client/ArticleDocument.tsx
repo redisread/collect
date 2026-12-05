@@ -1,5 +1,5 @@
 import { colorScheme } from "nsh";
-import { cleanup, computed, Scroll, signal, Text, View, type JSX } from "nsh";
+import { keymap, cleanup, computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Input, TextView, type TextViewSelectionEvent } from "nsh/base";
 import { translateArticle } from "./translation";
 import { Action } from "./Action";
@@ -93,6 +93,7 @@ export function ArticleDocument(props: { article: Article; renderBody: (body: JS
     finally { if (alive) translating.set(false); }
   }
 
+  cleanup(keymap.bind("t", toggleTranslation));
   return <View style={{ gap: 6, flex: 1 }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       <Action label={translating() ? "正在翻译 " + progress() : bilingual() ? "查看原文" : progress() && !translation() ? "继续翻译" : "双语阅读"} onPress={toggleTranslation} />

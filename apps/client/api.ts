@@ -6,6 +6,9 @@ export interface Article {
   title: string;
   readingProgress?: number | null;
   isStarred: boolean;
+  isRead: boolean;
+  isReadLater: boolean;
+  url: string;
   content?: string | null;
   contentText?: string | null;
   summary?: string | null;
@@ -118,5 +121,6 @@ export const api = {
   },
   detail: (id: string) => data<Article>("articles/" + encodeURIComponent(id)),
   progress: (id: string, progress: number) => data<Article>("articles/" + encodeURIComponent(id) + "/progress", "PUT", { progress }, true),
-  star: (article: Article) => data<Article>("articles/" + encodeURIComponent(article.id), "PUT", { isStarred: !article.isStarred }),
+  flag: (article: Article, field: "isRead" | "isStarred" | "isReadLater") => data<Article>("articles/" + encodeURIComponent(article.id), "PUT", { [field]: !article[field] }),
+  extract: (id: string) => data<Pick<Article,"content">>("articles/" + encodeURIComponent(id) + "/extract", "POST", {}),
 };
