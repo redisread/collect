@@ -14,7 +14,7 @@ export interface DocumentServices {
   deleteAnnotation: typeof api.deleteAnnotation;
   translate: (articleId: string) => Promise<Output>;
 }
-export function ArticleDocument(props: { browserTranslate?: typeof translateInBrowser; services?: DocumentServices; initialTranslation?: Output; showTools?: boolean; article: Article; renderBody: (body: JSX.Element) => JSX.Element }) {
+export function ArticleDocument(props: { browserTranslate?: typeof translateInBrowser; services?: DocumentServices; initialTranslation?: Output; showTools?: boolean; hideTools?: boolean; article: Article; renderBody: (body: JSX.Element) => JSX.Element }) {
   const items = signal<Annotation[]>([]);
   const selection = signal<TextAnchor | null>(null);
   const panel = signal(false);
@@ -168,7 +168,7 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
     return props.renderBody(<TextView styles={{root:{color:foreground()}}} document={marked()} selectable onSelectionChange={selected} />);
   }
   return <View style={{ gap: 6, flex: 1 }}>
-    <If when={props.showTools === undefined}>{tools()}</If>
+    <If when={props.showTools === undefined && !props.hideTools}>{tools()}</If>
     <If when={props.showTools === true} else={body()}>
       <Scroll style={{flex:1}}>{tools()}</Scroll>
     </If>
