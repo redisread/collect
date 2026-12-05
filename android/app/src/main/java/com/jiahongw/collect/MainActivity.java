@@ -24,7 +24,7 @@ public final class MainActivity extends Activity {
                     insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             return insets;
         });
-        for (String method : new String[]{"session", "login", "logout", "articles", "article", "change"}) {
+        for (String method : new String[]{"session", "login", "logout", "articles", "article", "change", "sync"}) {
             reader.handle(method, (input, reply) -> REQUESTS.execute(() -> {
                 try {
                     JSONObject args = input instanceof Map ? new JSONObject((Map<?, ?>) input) : new JSONObject();

@@ -3,6 +3,8 @@ package com.jiahongw.collect;
 import android.content.Context;
 import android.net.Uri;
 import java.io.BufferedReader;
+import java.io.IOException;
+import org.json.JSONArray;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -11,11 +13,30 @@ import java.nio.charset.StandardCharsets;
 import org.json.JSONObject;
 
 final class ReaderService {
-    static final class Failure extends Exception { Failure(String message) { super(message); } }
+    static final class Failure extends Exception {
+        final int status;
+        final JSONObject current;
+        Failure(String message) { this(0, message, null); }
+        Failure(int status, String message, JSONObject current) {
+            super(message);
+            this.status = status;
+            this.current = current;
+        }
+    }
     private final SessionVault vault;
-    ReaderService(Context context) { vault = new SessionVault(context); }
+    private final Context context;
+    ReaderService(Context context) {
+        this.context = context;
+        vault = new SessionVault(context);
+    }
 
     JSONObject call(String action, JSONObject args) throws Exception {
+        try (OfflineLibrary library = new OfflineLibrary(context)) {
+            return call(action, args, library);
+        }
+    }
+
+    private JSONObject call(String action, JSONObject args, OfflineLibrary library) throws Exception {
         String token = vault.read();
         if (action.equals("session")) return new JSONObject().put("signedIn", token != null);
         if (action.equals("login")) {
@@ -23,32 +44,93 @@ final class ReaderService {
                     .put("password", args.getString("password"));
             String issued = request("POST", "/api/auth/sign-in/email", null, credentials).getString("token");
             if (issued.isEmpty()) throw new Failure("登录失败");
+            library.clear();
             vault.save(issued);
             return new JSONObject();
         }
         if (token == null) throw new Failure("请重新登录");
-        if (action.equals("logout")) {
-            try { request("DELETE", "/api/native/session", token, null); }
-            finally { vault.clear(); }
-            return new JSONObject();
+        try {
+            if (action.equals("logout")) {
+                vault.clear();
+                library.clear();
+                try { request("DELETE", "/api/native/session", token, null); }
+                catch (IOException offline) { /* Local sign-out still completes. */ }
+                return new JSONObject();
+            }
+            if (action.equals("sync")) {
+                JSONArray updates = new JSONArray();
+                for (String id : library.pending()) {
+                    try {
+                        JSONObject row = sendFavorite(library, id, token);
+                        updates.put(row);
+                    } catch (IOException offline) { break; }
+                }
+                return new JSONObject().put("rows", updates).put("pending", !library.pending().isEmpty());
+            }
+            if (action.equals("articles")) {
+                String after = args.optString("after");
+                JSONObject page = fetchCached(library, "page", after, "/api/native/articles?after=" + Uri.encode(after), token);
+                return library.pageWithLocalEdits(page);
+            }
+            String id = args.getString("id");
+            if (id.isEmpty() || id.equals(".") || id.equals("..")) throw new Failure("无效的文章");
+            String path = "/api/native/articles/" + Uri.encode(id);
+            if (action.equals("article")) return library.overlay(fetchCached(library, "article", id, path, token));
+            if (!action.equals("change")) throw new Failure("未知操作");
+            String field = args.getString("field");
+            if (!field.equals("isStarred") && !field.equals("isRead")) throw new Failure("无效的操作");
+            boolean value = args.getBoolean("value");
+            long version = args.getLong("version");
+            if (field.equals("isStarred")) {
+                library.enqueue(id, value, version);
+                try {
+                    JSONObject row = sendFavorite(library, id, token);
+                    return row;
+                } catch (IOException offline) {
+                    return new JSONObject().put("id", id).put("isStarred", value).put("pending", true);
+                }
+            }
+            JSONObject change = new JSONObject().put("field", field).put("value", value).put("version", version);
+            JSONObject row = request("PATCH", path, token, change).getJSONObject("data");
+            library.reconcile(id, row, false);
+            return library.overlay(row);
+        } catch (Failure failure) {
+            if (failure.status == 401) { vault.clear(); library.clear(); }
+            throw failure;
         }
-        String path = "/api/native/articles";
-        if (action.equals("articles")) {
-            return request("GET", path + "?after=" + Uri.encode(args.optString("after")), token, null)
-                    .getJSONObject("data");
+    }
+
+    private JSONObject fetchCached(OfflineLibrary library, String kind, String id, String path, String token) throws Exception {
+        JSONObject fresh;
+        try { fresh = request("GET", path, token, null).getJSONObject("data"); }
+        catch (IOException offline) {
+            JSONObject cached = kind.equals("page") ? library.cachedPage(id) : library.read(kind, id);
+            if (cached == null) throw new Failure(kind.equals("article") ? "这篇正文尚未缓存，请联网打开" : "尚无离线列表，请联网刷新");
+            return cached.put("offline", true);
         }
-        String id = args.getString("id");
-        if (id.isEmpty() || id.equals(".") || id.equals("..")) throw new Failure("无效的文章");
-        path += "/" + Uri.encode(id);
-        if (action.equals("article")) {
-            return request("GET", path, token, null).getJSONObject("data");
+        library.save(kind, id, fresh);
+        return fresh;
+    }
+
+    private JSONObject sendFavorite(OfflineLibrary library, String id, String token) throws Exception {
+        String path = "/api/native/articles/" + Uri.encode(id);
+        JSONObject intent = library.favorite(id);
+        JSONObject row;
+        try { row = request("PATCH", path, token, intent).getJSONObject("data"); }
+        catch (Failure failure) {
+            if (failure.status == 404) {
+                library.reconcile(id, null, true);
+                return new JSONObject().put("id", id).put("removed", true);
+            }
+            if (failure.status != 409 || failure.current == null) throw failure;
+            // A dropped response may mean the first write already succeeded.
+            row = failure.current;
+            boolean conflict = row.getBoolean("isStarred") != intent.getBoolean("value");
+            library.reconcile(id, row, true);
+            return row.put("conflict", conflict);
         }
-        if (!action.equals("change")) throw new Failure("未知操作");
-        String field = args.getString("field");
-        if (!field.equals("isStarred") && !field.equals("isRead")) throw new Failure("无效的操作");
-        JSONObject change = new JSONObject().put("field", field).put("value", args.getBoolean("value"))
-                .put("version", args.getLong("version"));
-        return request("PATCH", path, token, change).getJSONObject("data");
+        library.reconcile(id, row, true);
+        return row;
     }
 
     private JSONObject request(String method, String path, String token, JSONObject body) throws Exception {
@@ -69,17 +151,24 @@ final class ReaderService {
                 }
             }
             int status = connection.getResponseCode();
-            if (status == 401 && token != null) {
-                vault.clear();
-                throw new Failure("请重新登录");
+            if (status == 408 || status == 429 || status >= 500) throw new IOException("服务暂不可用");
+            if (status == 401 && token != null) throw new Failure(status, "请重新登录", null);
+            if (status == 409) {
+                try (BufferedReader input = new BufferedReader(new InputStreamReader(connection.getErrorStream(), StandardCharsets.UTF_8))) {
+                    JSONObject envelope = readJson(input);
+                    throw new Failure(status, "文章已在其他设备更新，请刷新后重试", envelope.optJSONObject("data"));
+                }
             }
-            if (status == 409) throw new Failure("文章已在其他设备更新，请刷新后重试");
-            if (status < 200 || status >= 300) throw new Failure(token == null ? "登录失败，请检查邮箱和密码" : "服务请求失败");
+            if (status < 200 || status >= 300) throw new Failure(status, token == null ? "登录失败，请检查邮箱和密码" : "服务请求失败", null);
             try (BufferedReader input = new BufferedReader(new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8))) {
-                StringBuilder result = new StringBuilder();
-                for (String line; (line = input.readLine()) != null;) result.append(line);
-                return new JSONObject(result.toString());
+                return readJson(input);
             }
         } finally { connection.disconnect(); }
+    }
+
+    private JSONObject readJson(BufferedReader input) throws Exception {
+        StringBuilder result = new StringBuilder();
+        for (String line; (line = input.readLine()) != null;) result.append(line);
+        return new JSONObject(result.toString());
     }
 }

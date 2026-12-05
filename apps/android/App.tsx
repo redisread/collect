@@ -6,8 +6,8 @@ import { Action } from "../client/Action";
 import { foreground, inputColors } from "../client/appearance";
 import type { Article } from "../client/api";
 
-type Row = Article & { starVersion: number; readVersion: number };
-type Page = { articles: Row[]; next: string | null };
+type Row = Article & { starVersion: number; readVersion: number; offline?: boolean; pending?: boolean; removed?: boolean; conflict?: boolean };
+type Page = { articles: Row[]; next: string | null; offline?: boolean; pending: boolean };
 
 async function call<T>(name: string, args = {}): Promise<T> {
   return JSON.parse(await host.call<string>(name, args));
@@ -23,6 +23,13 @@ function App() {
   const current = signal<Row | null>(null);
   const next = signal<string | null>(null);
 
+  const pending = signal(false);
+  const offlinePage = signal(false);
+  const retry = setInterval(() => {
+    if (pending() && signedIn() && !busy()) void run(sync);
+  }, 5000);
+  cleanup(() => clearInterval(retry));
+
   cleanup(BackHandler.on("press", () => {
     if (!current()) return false;
     if (!busy()) current.set(null);
@@ -32,8 +39,11 @@ function App() {
   function reset() {
     signedIn.set(false);
     current.set(null);
+    pending.set(false);
+    offlinePage.set(false);
     rows.set([]);
     next.set(null);
+    email.set("");
     password.set("");
   }
 
@@ -52,14 +62,35 @@ function App() {
     const page = await call<Page>("articles", {after});
     rows.set(after ? [...rows(), ...page.articles] : page.articles);
     next.set(page.next);
+    offlinePage.set(!!page.offline);
+    pending.set(page.pending);
+    if (page.pending && !page.offline) await sync();
   }
 
   async function change(row: Row, field: "isRead" | "isStarred") {
     const updated = await call<Row>("change", {
       id: row.id, field, value: !row[field], version: field === "isRead" ? row.readVersion : row.starVersion,
     });
-    rows.set(rows().map(item => item.id === row.id ? updated : item));
-    if (current()?.id === row.id) current.set({...current()!, ...updated});
+    updateRow(updated);
+    if (updated.pending) pending.set(true);
+  }
+
+  function updateRow(updated: Partial<Row> & {id: string}) {
+    if (updated.removed) {
+      rows.set(rows().filter(item => item.id !== updated.id));
+      if (current()?.id === updated.id) current.set(null);
+      message.set("文章已删除，收藏未同步");
+      return;
+    }
+    if (updated.conflict) message.set("文章已在其他设备修改，保留服务端收藏状态");
+    rows.set(rows().map(item => item.id === updated.id ? {...item, ...updated} : item));
+    if (current()?.id === updated.id) current.set({...current()!, ...updated});
+  }
+
+  async function sync() {
+    const result = await call<{rows: Row[]; pending: boolean}>("sync");
+    result.rows.forEach(updateRow);
+    pending.set(result.pending);
   }
 
   void run(async () => {
@@ -69,6 +100,8 @@ function App() {
 
   return <View style={{flex: 1, padding: 16, gap: 12}}>
     <If when={!!message()}><Text accessibilityLiveRegion="polite" style={{color: foreground()}}>{message()}</Text></If>
+    <If when={signedIn() && (current() ? current()?.offline : offlinePage())}><Text style={{color: foreground()}}>正在阅读离线缓存</Text></If>
+    <If when={pending()}><Text style={{color: foreground()}}>收藏已保存在本机，等待同步</Text></If>
     <If when={busy()}><Text style={{color: foreground()}}>加载中…</Text></If>
     <If when={!signedIn()}>
       <Text style={{fontSize: 28, fontWeight: "bold", color: foreground()}}>登录 Collect</Text>
