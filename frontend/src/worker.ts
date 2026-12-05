@@ -1,5 +1,4 @@
 import { runScheduledTasks } from "../../api/src/lib/scheduler/isolated-tasks";
-import astroWorker from "@astrojs/cloudflare/entrypoints/server";
 import { Hono } from "hono";
 import apiApp from "../../api/src/app";
 import { getDb } from "../../api/src/db";
@@ -18,11 +17,7 @@ const app = new Hono<{ Bindings: CloudflareEnv }>();
 
 app.route("/", apiApp);
 app.all("/api/*", (c) => c.json({ success: false, error: "Not found" }, 404));
-app.all("*", (c) => astroWorker.fetch(
-  c.req.raw as Parameters<typeof astroWorker.fetch>[0],
-  c.env,
-  c.executionCtx as unknown as Parameters<typeof astroWorker.fetch>[2],
-));
+app.all("*", (c) => c.env.ASSETS.fetch(c.req.raw));
 
 function createFeedSyncService(env: CloudflareEnv) {
   return new FeedSyncService(

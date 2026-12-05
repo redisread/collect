@@ -30,6 +30,8 @@
       "outputs": ["openapi.json"]
     },
     "frontend#build": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/client/**", "$TURBO_ROOT$/scripts/build-nsh-worker-assets.sh", "$TURBO_ROOT$/scripts/package-nsh-web.sh", "$TURBO_ROOT$/scripts/prepare-nsh-pwa.mjs"],
+      "env": ["NSH_BIN"],
       "dependsOn": ["api#build", "@collect/shared#build", "^build"],
       "outputs": ["dist/**"]
     },

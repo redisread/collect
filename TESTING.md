@@ -7,7 +7,7 @@
 Collect 采用 pnpm monorepo 架构，包含以下子包：
 
 - `api/` - Hono + Cloudflare Workers 后端
-- `frontend/` - Astro + React 前端
+- `frontend/` - 统一 Worker、PWA 与 NSH 共用的浏览器模块
 - `mobile/` - 原生 SwiftUI iPhone 应用
 
 ## 快速开始
@@ -52,26 +52,13 @@ pnpm --filter api test:coverage
 
 ### 前端测试
 
-**框架**: Vitest + jsdom
-
 ```bash
-# 运行前端测试
-pnpm test:frontend
-
-# 或进入 frontend 目录
 pnpm --filter frontend test
-
-# 监视模式
-pnpm --filter frontend test:watch
-
-# 覆盖率报告
-pnpm --filter frontend test:coverage
+pnpm --filter frontend type-check
+pnpm --filter frontend build
 ```
 
-**测试文件位置**: `frontend/src/__tests__/*.test.ts`
-
-**主要测试模块**:
-- `utils.test.ts` - 工具函数测试 (cn, date 格式化)
+`frontend/src/__tests__/` 覆盖 PWA 离线行为、打包结果、浏览器翻译及 OPML 文件读取。CI 还会启动本地 Worker，核对线上构建使用的静态包、旧书签和同源 API。
 
 ### 移动端测试
 
@@ -101,20 +88,6 @@ describe("My Feature", () => {
 
     // Assert
     expect(res.status).toBe(200);
-  });
-});
-```
-
-### 前端测试示例
-
-```typescript
-import { describe, it, expect } from "vitest";
-import { cn } from "../src/lib/utils/cn";
-
-describe("Utility Function", () => {
-  it("should merge classes", () => {
-    const result = cn("class1", "class2");
-    expect(result).toBe("class1 class2");
   });
 });
 ```
@@ -156,10 +129,6 @@ struct ReaderTests {
 ### 后端测试失败：找不到 D1 绑定
 
 确保使用 Miniflare 环境，它会自动模拟 Cloudflare Workers 环境。
-
-### 前端测试：找不到模块
-
-检查 vitest.config.ts 中的路径配置是否正确。
 
 ### 移动端测试：找不到测试文件
 

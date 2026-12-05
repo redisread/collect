@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
 
-// Exercise the same generated Wrangler config used by the deployment dry-run.
+// Compare the local Worker responses with the package that Workers Builds deploys.
 const origin = new URL(process.argv[2]);
 assert.equal(origin.hostname, '127.0.0.1');
 const assets = new URL('../dist/client/', import.meta.url);
@@ -30,6 +30,15 @@ for (const [route, fragment] of Object.entries({ login: '', register: '#auth=reg
   const page = new JSDOM(await (await get('/' + route)).text());
   assert.equal(page.window.document.querySelector('meta[http-equiv="refresh"]')?.content, '0;url=/' + fragment, route);
 }
-assert.match((await get('/sw.js')).headers.get('cache-control') ?? '', /\bno-cache\b/);
+const sw = await get('/sw.js');
+assert.match(sw.headers.get('cache-control') ?? '', /\bno-cache\b/);
+assert.match(await sw.text(), /collect-public-[a-f0-9]{16}/);
+const manifest = await get('/manifest.webmanifest');
+assert.match(manifest.headers.get('cache-control') ?? '', /\bno-cache\b/);
+for (const { src } of (await manifest.json()).icons) await get(src);
+assert.equal(await (await get('/offline')).text(), await readFile(new URL('offline.html', assets), 'utf8'));
 assert.equal((await (await get('/api/health')).json()).status, 'ok');
-console.log(`NSH Worker served ${references.size} entry assets, four legacy pages, the update worker and the health API.`);
+const missing = await fetch(new URL('/api/missing', origin));
+assert.equal(missing.status, 404);
+assert.deepEqual(await missing.json(), { success: false, error: 'Not found' });
+console.log(`NSH Worker served ${references.size} entry assets, four legacy pages, offline and install assets, and the same-origin API.`);
