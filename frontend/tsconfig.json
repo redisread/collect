@@ -1,11 +1,8 @@
 {
-  "extends": "astro/tsconfigs/strict",
+  "extends": "../api/tsconfig.json",
   "compilerOptions": {
-    "baseUrl": ".",
-    "paths": {
-      "@/*": ["./src/*"]
-    },
-    "jsx": "react-jsx",
-    "jsxImportSource": "react"
-  }
+    "types": ["node"],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"]
+  },
+  "include": ["src", "worker-configuration.d.ts"]
 }
