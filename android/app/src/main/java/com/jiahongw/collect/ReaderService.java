@@ -57,6 +57,10 @@ final class ReaderService {
                 catch (IOException offline) { /* Local sign-out still completes. */ }
                 return new JSONObject();
             }
+            if (action.equals("articles") || action.equals("article") || action.equals("subscription")) {
+                try { reconcileUncertainSubscriptions(library, token); }
+                catch (IOException unavailable) { /* Offline reads use the last confirmed library. */ }
+            }
             if (action.equals("subscription")) return subscription(library, token, args);
             if (action.equals("sync")) {
                 JSONArray updates = new JSONArray();
@@ -98,6 +102,35 @@ final class ReaderService {
         } catch (Failure failure) {
             if (failure.status == 401) { vault.clear(); library.clear(); }
             throw failure;
+        }
+    }
+
+    // A disconnect can lose the response after the server commits an unsubscribe.
+    // Read back the result without issuing a second destructive request.
+    private void reconcileUncertainSubscriptions(OfflineLibrary library, String token) throws Exception {
+        for (String id : library.unsubscribeChecks()) {
+            String encoded = Uri.encode(id);
+            JSONObject feed;
+            try { feed = request("GET", "/api/feeds/" + encoded, token, null).getJSONObject("data"); }
+            catch (Failure failure) {
+                if (failure.status != 404) throw failure;
+                library.applyUnsubscribe(new JSONArray().put(id), new JSONArray());
+                continue;
+            }
+            if (feed.isNull("unsubscribedAt")) {
+                library.finishCheck(id);
+                continue;
+            }
+            JSONArray retained = new JSONArray();
+            String after = "";
+            do {
+                JSONObject page = request("GET", "/api/native/articles?feedId=" + encoded + "&after=" + Uri.encode(after), token, null)
+                        .getJSONObject("data");
+                JSONArray rows = page.getJSONArray("articles");
+                for (int i = 0; i < rows.length(); i++) retained.put(rows.getJSONObject(i));
+                after = page.isNull("next") ? "" : page.getString("next");
+            } while (!after.isEmpty());
+            library.applyUnsubscribe(new JSONArray().put(id), retained);
         }
     }
 
@@ -144,6 +177,7 @@ final class ReaderService {
                         throw new Failure("尚有收藏未同步，请联网后再退订");
                     }
                 }
+                library.trackUnsubscribe(body.getJSONArray("ids"));
                 path = "/api/feeds/batch/unsubscribe";
                 break;
             default: throw new Failure("未知订阅操作");
@@ -154,7 +188,7 @@ final class ReaderService {
         if (operation.equals("unsubscribe")) {
             JSONObject change = result.getJSONObject("data");
             library.applyUnsubscribe(body.getJSONArray("ids"), change.getJSONArray("articles"));
-        }
+        } else library.applyCatalog(operation, result.getJSONObject("data"));
         return result;
     }
 

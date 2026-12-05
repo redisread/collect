@@ -24,6 +24,7 @@ final class OfflineLibrary implements AutoCloseable {
         File file = new File(context.getNoBackupFilesDir(), "reader-cache.db");
         db = SQLiteDatabase.openOrCreateDatabase(file, null);
         db.execSQL("CREATE TABLE IF NOT EXISTS documents(kind TEXT, id TEXT, data TEXT NOT NULL, PRIMARY KEY(kind,id))");
+        db.execSQL("CREATE TABLE IF NOT EXISTS unsubscribe_checks(id TEXT PRIMARY KEY)");
         db.execSQL("CREATE TABLE IF NOT EXISTS favorites(id TEXT PRIMARY KEY, value INTEGER NOT NULL, version INTEGER NOT NULL)");
     }
 
@@ -34,6 +35,7 @@ final class OfflineLibrary implements AutoCloseable {
         try {
             db.delete("documents", null, null);
             db.delete("favorites", null, null);
+            db.delete("unsubscribe_checks", null, null);
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
     }
@@ -162,6 +164,55 @@ final class OfflineLibrary implements AutoCloseable {
         } finally { db.endTransaction(); }
     }
 
+    void trackUnsubscribe(JSONArray selected) throws JSONException {
+        db.beginTransaction();
+        try {
+            for (int i = 0; i < selected.length(); i++)
+                db.execSQL("INSERT OR IGNORE INTO unsubscribe_checks VALUES(?)", new Object[]{selected.getString(i)});
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
+    }
+
+    List<String> unsubscribeChecks() { return ids("SELECT id FROM unsubscribe_checks"); }
+    void finishCheck(String id) { db.delete("unsubscribe_checks", "id=?", new String[]{id}); }
+
+    void applyCatalog(String operation, JSONObject change) throws JSONException {
+        String kind = operation.endsWith("Folder") || operation.equals("orderFolders") ? "folders" : "feeds";
+        JSONObject catalog = read("subscriptions", kind);
+        if (catalog == null) return;
+        JSONArray rows = catalog.getJSONArray("data");
+        db.beginTransaction();
+        try {
+            if (operation.equals("removeFolder")) {
+                String id = change.getString("id");
+                for (int i = rows.length() - 1; i >= 0; i--) {
+                    if (id.equals(rows.getJSONObject(i).getString("id"))) rows.remove(i);
+                }
+                JSONObject feeds = read("subscriptions", "feeds");
+                if (feeds != null) {
+                    JSONArray sources = feeds.getJSONArray("data");
+                    for (int i = 0; i < sources.length(); i++) {
+                        JSONObject source = sources.getJSONObject(i);
+                        if (id.equals(source.optString("folderId"))) source.put("folderId", JSONObject.NULL);
+                    }
+                    save("subscriptions", "feeds", feeds);
+                }
+            } else if (operation.equals("orderFolders")) {
+                catalog.put("data", change.getJSONArray("folders"));
+            } else {
+                JSONArray updates = operation.equals("moveFeeds") ? change.getJSONArray("feeds") : new JSONArray().put(change);
+                for (int i = 0; i < updates.length(); i++) {
+                    JSONObject update = updates.getJSONObject(i);
+                    int index = 0;
+                    while (index < rows.length() && !rows.getJSONObject(index).getString("id").equals(update.getString("id"))) index++;
+                    rows.put(index, update);
+                }
+            }
+            save("subscriptions", kind, catalog);
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
+    }
+
     void applyUnsubscribe(JSONArray selected, JSONArray retained) throws JSONException {
         Set<String> feedIds = new HashSet<>();
         for (int i = 0; i < selected.length(); i++) feedIds.add(selected.getString(i));
@@ -204,6 +255,7 @@ final class OfflineLibrary implements AutoCloseable {
                     if (feedIds.contains(feeds.getJSONObject(i).getString("id"))) feeds.remove(i);
                 save("subscriptions", "feeds", catalog);
             }
+            for (String id : feedIds) finishCheck(id);
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
     }

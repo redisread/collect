@@ -30,8 +30,15 @@ function App() {
 
   const pending = signal(false);
   const offlinePage = signal(false);
+  let replaying = false;
   const retry = setInterval(() => {
-    if (pending() && signedIn() && !managing() && !busy()) void run(sync);
+    if (pending() && signedIn() && !busy() && !replaying) {
+      replaying = true;
+      void sync().catch(async error => {
+        if (!(await call<{signedIn: boolean}>("session")).signedIn) reset();
+        message.set(error instanceof Error ? error.message : "同步失败，请重试");
+      }).finally(() => { replaying = false; });
+    }
   }, 5000);
   cleanup(() => clearInterval(retry));
 
@@ -127,7 +134,10 @@ function App() {
       })}/>
     </If>
     <If when={signedIn() && managing()}>
-      <Subscriptions operations={subscriptions} tab={tab()} onTab={value => tab.set(value)}
+      <Subscriptions operations={{...subscriptions, unsubscribe: async ids => {
+        await subscriptions.unsubscribe(ids);
+        pending.set(false);
+      }}} tab={tab()} onTab={value => tab.set(value)}
         onBack={closeManagement} onExpired={reset}/>
     </If>
     <If when={signedIn() && !current() && !managing()}>
