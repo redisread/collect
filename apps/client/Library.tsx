@@ -24,6 +24,19 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   let page = 1;
   const help = signal(false), dragging = signal("");
   const dropZones = new Map<string, ViewRef>();
+  let sidebarFocus: ViewRef | undefined;
+  let detailFocus: ViewRef | undefined;
+  const rowFocus = new Map<string,ViewRef>();
+  function column(index: number) {
+    if (index === 1) {
+      if (!wide()) go({...route(),article:"",subscriptions:true});
+      sidebarFocus?.focus();
+    } else if (index === 2) {
+      if (!wide()) list();
+      rowFocus.get(active()?.id ?? articles()[0]?.id)?.focus();
+    } else if (active()) detailFocus?.focus();
+    else if (articles()[0]) open(articles()[0].id);
+  }
   let savingStar = false;
   function feedGesture(id: string) {
     return PanResponder.create({
@@ -90,7 +103,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     }
     const scope = JSON.stringify([target.feed, !!target.starred, target.query, target.group, target.folder, target.searchFilter]);
     const loadList = refresh || returningToUnread || loadedFeed !== scope;
-    if (loadedFeed !== scope) { articles.set([]); total.set(0); loadedFeed = undefined; }
+    if (loadedFeed !== scope) { rowFocus.clear(); articles.set([]); total.set(0); loadedFeed = undefined; }
     loading.set(true);
     error.set("");
     try {
@@ -252,7 +265,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     ["m", () => flag("isRead")], ["l", () => flag("isReadLater")], ["o",original], ["e",extract],
     ["r",refresh], ["shift+6",()=>edge(false)], ["shift+4",()=>edge(true)],
     ["shift+/",()=>help.set(!help())],
-    ["1",()=>go({...route(),article:"",subscriptions:true})], ["2",()=>list()], ["3",()=>{ if (!active() && articles()[0]) open(articles()[0].id); }],
+    ["1",()=>column(1)], ["2",()=>column(2)], ["3",()=>column(3)],
   ] as const) cleanup(keymap.bind(key, () => { if (!searching()) void action(); }));
   cleanup(keymap.bind("/", () => searching.set(true)));
   cleanup(keymap.bind("escape", () => help() ? help.set(false) : searching() ? searching.set(false) : list()));
@@ -281,7 +294,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
         <View style={{ width: wide() ? 186 : "100%", gap: 8 }}>
           <Text style={{ fontWeight: "bold" }}>订阅</Text>
           <Scroll style={{ flex: 1 }}><View style={{ gap: 6 }}>
-            <Action label="全部文章" onPress={() => list("", false)} />
+            <Action onRef={ref=>{sidebarFocus=ref;}} label="全部文章" onPress={() => list("", false)} />
             <Action label="稍后读" onPress={()=>go({feed:"",article:"",subscriptions:false,searchFilter:"read_later"})} />
             <Action label="我的收藏" onPress={() => list("", true)} />
             <Each of={groups()}>{group => <Action label={group().name} onPress={() => go({ group: group().id, feed: "", article: "", subscriptions: false })} />}</Each>
@@ -299,7 +312,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
           <Text style={{ fontWeight: "bold" }}>{route().query ? "搜索：" + route().query : route().group ? groups().find(g => g.id === route().group)?.name ?? "智能分组" : route().searchFilter === "read_later" ? "稍后读" : route().starred ? "我的收藏" : feeds().find(f => f.id === route().feed)?.title ?? "全部文章"}</Text>
           <Scroll style={{ flex: 1 }}><View style={{ gap: 6 }}>
             <If when={!loading() && !error() && !articles().length}><Text>暂无文章</Text></If>
-            <Each of={articles()}>{row => <ArticleRow article={row()} onFlag={field=>flag(field,row())} onOpen={() => open(row().id)} />}</Each>
+            <Each of={articles()}>{row => <ArticleRow onRef={ref=>rowFocus.set(row().id,ref)} article={row()} onFlag={field=>flag(field,row())} onOpen={() => open(row().id)} />}</Each>
             <If when={articles().length < total()}><Action label="加载更多" onPress={more} /></If>
           </View></Scroll>
         </View>
@@ -307,7 +320,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       <If when={wide() || !!route().article}>
         <View style={{ flex: 1, gap: 8 }}>
           <Each of={active() ? [active()!] : []} key={item => item.id + ":" + (item.content ?? "")}>{item =>
-            <Reader feed={feeds().find(f=>f.id===item().feedId)} onAutoExtract={autoExtract} article={item()} onStar={()=>flag("isStarred")} onRead={()=>flag("isRead")} onLater={()=>flag("isReadLater")} onOriginal={original} onExtract={extract} onBack={() => list()} onProgress={saveProgress} registerFlush={flush => { flushReader = flush; }} />
+            <Reader onRef={ref=>{detailFocus=ref;}} feed={feeds().find(f=>f.id===item().feedId)} onAutoExtract={autoExtract} article={item()} onStar={()=>flag("isStarred")} onRead={()=>flag("isRead")} onLater={()=>flag("isReadLater")} onOriginal={original} onExtract={extract} onBack={() => list()} onProgress={saveProgress} registerFlush={flush => { flushReader = flush; }} />
           }</Each>
           <If when={!active()}>
             <Text>{loading() ? "正在加载…" : route().article ? "无法打开文章" : "选择文章开始阅读"}</Text>

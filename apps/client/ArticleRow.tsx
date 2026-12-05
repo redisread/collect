@@ -1,8 +1,9 @@
-import { PanResponder, Text, View, colorScheme } from "nsh";
+import { PanResponder, Text, View, colorScheme, type ViewRef } from "nsh";
 import type { Article } from "./api";
 
 export function ArticleRow(props: {
   article: Article;
+  onRef: (ref: ViewRef) => void;
   onOpen: () => void;
   onFlag: (field: "isRead" | "isStarred") => void;
 }) {
@@ -26,6 +27,7 @@ export function ArticleRow(props: {
   return (
     <View
       {...pan.panHandlers}
+      ref={props.onRef}
       role="button"
       accessibilityLabel={title()}
       onPress={() => {
