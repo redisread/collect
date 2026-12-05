@@ -1,4 +1,4 @@
-import { colorScheme } from "nsh";
+import { foreground, inputColors } from "./appearance";
 import { Choice } from "./Choice";
 import { Input } from "nsh/base";
 import { signal, Text, View } from "nsh";
@@ -11,7 +11,7 @@ const operators = { contains: "包含", equals: "等于", startsWith: "开头是
 function options(values: Record<string, string>) { return Object.entries(values).map(([value,title]) => ({value,title})); }
 function blank(): SmartFolderCondition { return { field: "title", operator: "contains", value: "" }; }
 type Row = SmartFolderCondition & { key: number };
-const fieldStyle = () => ({ height: 40, padding: 8, backgroundColor: colorScheme() === "dark" ? "#272d29" : "#ffffff" });
+const fieldStyle = () => ({ height: 40, padding: 8, ...inputColors() });
 
 export function SmartGroups(props: { feeds: Feed[]; onExpired: () => void }) {
   const groups = signal<SmartGroup[]>([]);
@@ -61,10 +61,10 @@ export function SmartGroups(props: { feeds: Feed[]; onExpired: () => void }) {
   const load = () => run(async () => groups.set(await api.smartGroups()));
   void load();
   return <View style={{ gap: 8 }}>
-    <If when={!!error()}><Text>{error()}</Text></If>
+    <If when={!!error()}><Text style={{ color: foreground() }}>{error()}</Text></If>
     <If when={!editing()}><Action label="创建智能分组" onPress={() => begin()} /><Action label="刷新智能分组" onPress={load} />
       <Each of={groups()}>{group => <View style={{ gap: 4 }}>
-        <Text>{group().name}</Text><Action label={"编辑 " + group().name} onPress={() => begin(group())} />
+        <Text style={{ color: foreground() }}>{group().name}</Text><Action label={"编辑 " + group().name} onPress={() => begin(group())} />
         <Action label={"删除 " + group().name} onPress={() => confirming.set(group().id)} />
         <If when={confirming() === group().id}>
           <Action label="确认删除分组" onPress={() => run(async () => {
@@ -73,7 +73,7 @@ export function SmartGroups(props: { feeds: Feed[]; onExpired: () => void }) {
         </If>
       </View>}</Each>
     </If>
-    <If when={editing() && busy()}><Text>正在保存分组…</Text></If>
+    <If when={editing() && busy()}><Text style={{ color: foreground() }}>正在保存分组…</Text></If>
     <If when={editing() && !busy()}>
       <Input accessibilityLabel="分组名称" placeholder="分组名称" value={name()} onChange={({value}) => name.set(value)} style={fieldStyle()} />
       <Choice accessibilityLabel="条件关系" value={logic()} items={[{value:"AND",title:"满足全部条件"},{value:"OR",title:"满足任一条件"}]} onChange={({value}) => logic.set(value === "OR" ? "OR" : "AND")} />

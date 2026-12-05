@@ -1,3 +1,4 @@
+import { foreground } from "./appearance";
 import { cleanup, Picker, signal, Text, UrlScheme, View } from "nsh";
 import { Link } from "nsh/base";
 import { OpmlRequestError, opmlRequest, readOpmlFile, type ImportJob, type ImportSummary } from "../../frontend/src/lib/opml-import";
@@ -70,18 +71,18 @@ export function Opml(props: { onImported: () => void; onExpired: () => void }) {
 
   void history();
   return <View style={{ gap: 8 }}>
-    <Text style={{ fontSize: 20, fontWeight: "bold" }}>OPML 导入与导出</Text>
+    <Text style={{ color: foreground(), fontSize: 20, fontWeight: "bold" }}>OPML 导入与导出</Text>
     <Action label="选择 OPML 文件" onPress={preview} />
-    <Link href={new URL("/api/opml", UrlScheme.url()!).href} accessibilityLabel="导出 OPML"><Text>导出 OPML</Text></Link>
-    <If when={busy()}><Text>正在处理…</Text></If>
-    <If when={!!error()}><Text>{error()}</Text><Action label="重新读取任务" onPress={() => retryId ? show(retryId) : history()} /></If>
+    <Link href={new URL("/api/opml", UrlScheme.url()!).href} accessibilityLabel="导出 OPML"><Text style={{ color: foreground() }}>导出 OPML</Text></Link>
+    <If when={busy()}><Text style={{ color: foreground() }}>正在处理…</Text></If>
+    <If when={!!error()}><Text style={{ color: foreground() }}>{error()}</Text><Action label="重新读取任务" onPress={() => retryId ? show(retryId) : history()} /></If>
     <Each of={jobs()}>{job => <Action label={job().fileName + " · " + labels[job().status]} onPress={() => show(job().id)} />}</Each>
     <If when={!!current()}>
-      <Text style={{ fontWeight: "bold" }}>{current()?.fileName} · {current() ? labels[current()!.status] : ""}</Text>
-      <Text>共 {current()?.total} 项，可新增 {current()?.ready}，已新增 {current()?.imported}，跳过 {current()?.skipped}，失败 {current()?.failed}</Text>
+      <Text style={{ color: foreground(), fontWeight: "bold" }}>{current()?.fileName} · {current() ? labels[current()!.status] : ""}</Text>
+      <Text style={{ color: foreground() }}>共 {current()?.total} 项，可新增 {current()?.ready}，已新增 {current()?.imported}，跳过 {current()?.skipped}，失败 {current()?.failed}</Text>
       <If when={current()?.status === "preview" && !!current()?.ready}><Action label="确认导入" onPress={() => perform(() => opmlRequest("/jobs/" + encodeURIComponent(current()!.id) + "/confirm", { method: "POST" }))} /></If>
       <Action label={details() ? "收起条目明细" : "查看条目明细"} onPress={() => details.set(!details())} />
-      <If when={details()}><Each of={current()?.items ?? []}>{item => <Text>{item().title || item().feedUrl} · {labels[item().status]} {item().message ?? ""}</Text>}</Each></If>
+      <If when={details()}><Each of={current()?.items ?? []}>{item => <Text style={{ color: foreground() }}>{item().title || item().feedUrl} · {labels[item().status]} {item().message ?? ""}</Text>}</Each></If>
     </If>
   </View>;
 }

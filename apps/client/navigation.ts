@@ -1,6 +1,6 @@
 import { UrlScheme } from "nsh";
 
-export type ManageTab = "feeds" | "folders" | "opml" | "smart" | "settings";
+export type ManageTab = "feeds" | "folders" | "opml" | "smart" | "settings" | "history";
 
 export interface Route { feed: string; article: string; subscriptions: boolean; starred?: boolean; manage?: ManageTab; query?: string; group?: string; folder?: string; searchFilter?: string }
 
@@ -12,7 +12,7 @@ export function routeParams(address = UrlScheme.url() ?? "") {
 export function readRoute(address?: string): Route {
   const params = routeParams(address);
   const tab = params.get("manage");
-  return { query: params.get("q") || undefined, group: params.get("group") || undefined, folder: params.get("folder") || undefined, searchFilter: params.get("status") || undefined, manage: tab === "feeds" || tab === "folders" || tab === "opml" || tab === "smart" || tab === "settings" ? tab : undefined, starred: params.get("filter") === "starred", feed: params.get("feed") ?? "", article: params.get("article") ?? "", subscriptions: params.get("view") === "feeds" };
+  return { query: params.get("q") || undefined, group: params.get("group") || undefined, folder: params.get("folder") || undefined, searchFilter: params.get("status") || undefined, manage: tab === "feeds" || tab === "folders" || tab === "opml" || tab === "smart" || tab === "settings" || tab === "history" ? tab : undefined, starred: params.get("filter") === "starred", feed: params.get("feed") ?? "", article: params.get("article") ?? "", subscriptions: params.get("view") === "feeds" };
 }
 
 export function writeRoute(route: Route, replace = false) {

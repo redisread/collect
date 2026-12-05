@@ -1,4 +1,4 @@
-import { setColorScheme, signal, Storage } from "nsh";
+import { colorScheme, setColorScheme, signal, Storage } from "nsh";
 
 type Mode = "system" | "light" | "dark";
 export const appearance = signal<Mode>("system");
@@ -20,3 +20,6 @@ export async function saveAppearance(mode: Mode) {
   setColorScheme(mode);
   appearance.set(mode);
 }
+
+export const foreground = () => colorScheme() === "dark" ? "#e6ede8" : "#202923";
+export const inputColors = () => ({ color: foreground(), backgroundColor: colorScheme() === "dark" ? "#272d29" : "#ffffff", placeholderColor: colorScheme() === "dark" ? "#bcc7bf" : "#526259" });

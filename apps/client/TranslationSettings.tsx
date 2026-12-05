@@ -1,3 +1,4 @@
+import { foreground, inputColors } from "./appearance";
 import { cleanup, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { SUPPORTED_LANGUAGES } from "../../api/src/config/languages";
@@ -7,7 +8,7 @@ import { Action } from "./Action";
 import { Choice } from "./Choice";
 import { translations, type AiProfile } from "./translation";
 
-export function TranslationSettings(props: { account: string; onExpired: () => void }) {
+export function TranslationSettings(props: { historyOnly?: boolean; account: string; onExpired: () => void }) {
   const account = props.account;
   const language = signal("");
   const profiles = signal<AiProfile[]>([]);
@@ -55,6 +56,7 @@ export function TranslationSettings(props: { account: string; onExpired: () => v
   }
   function load() {
     return run(async () => {
+      if (props.historyOnly) { await page(1); return; }
       const settings = await api.preferences(account);
       if (alive) language.set(settings.translationTargetLanguage);
       await Promise.all([services(), page(1)]);
@@ -100,14 +102,14 @@ export function TranslationSettings(props: { account: string; onExpired: () => v
   return (
     <View style={{ gap: 8 }}>
       <If when={busy()}>
-        <Text>正在处理…</Text>
+        <Text style={{ color: foreground() }}>正在处理…</Text>
       </If>
       <If when={!!message()}>
-        <Text accessibilityLiveRegion="polite">{message()}</Text>
+        <Text style={{ color: foreground() }} accessibilityLiveRegion="polite">{message()}</Text>
       </If>
-      <Action label="刷新翻译设置" onPress={load} />
+      <Action label={props.historyOnly ? "刷新翻译历史" : "刷新翻译设置"} onPress={load} />
       <If when={!busy()}>
-        <Choice
+        <If when={!props.historyOnly}><Choice
           accessibilityLabel="翻译目标语言"
           value={language()}
           items={SUPPORTED_LANGUAGES.map((l) => ({ value: l.code, title: l.label }))}
@@ -137,7 +139,7 @@ export function TranslationSettings(props: { account: string; onExpired: () => v
           <Each of={profiles()} key={(p) => p.id}>
             {(p) => (
               <View style={{ gap: 4 }}>
-                <Text>
+                <Text style={{ color: foreground() }}>
                   {p().name} · {p().model}
                 </Text>
                 <Action label={"编辑 " + p().name} onPress={() => edit(p())} />
@@ -185,25 +187,25 @@ export function TranslationSettings(props: { account: string; onExpired: () => v
               }
             }}
           />
-          <Input
+          <Input style={inputColors()}
             accessibilityLabel="服务名称"
             placeholder="服务名称"
             value={name()}
             onChange={({ value }) => name.set(value)}
           />
-          <Input
+          <Input style={inputColors()}
             accessibilityLabel="服务地址"
             placeholder="HTTPS API 地址"
             value={url()}
             onChange={({ value }) => url.set(value)}
           />
-          <Input
+          <Input style={inputColors()}
             accessibilityLabel="模型名称"
             placeholder="模型名称"
             value={model()}
             onChange={({ value }) => model.set(value)}
           />
-          <Input
+          <Input style={inputColors()}
             accessibilityLabel="API 密钥"
             placeholder={editing() ? "留空保留已有密钥" : "API 密钥"}
             masked
@@ -219,12 +221,12 @@ export function TranslationSettings(props: { account: string; onExpired: () => v
             }}
           />
         </If>
-        <If when={!!history()}>
-          <Text>翻译历史 · 共 {history()?.total} 条</Text>
+        </If><If when={!!history()}>
+          <Text style={{ color: foreground() }}>翻译历史 · 共 {history()?.total} 条</Text>
           <Each of={history()?.items ?? []} key={(r) => r.id}>
             {(r) => (
               <View>
-                <Text>
+                <Text style={{ color: foreground() }}>
                   {r().articleTitle || "未命名文章"} · {r().targetLang} · {r().translatedAt}
                 </Text>
                 <Action label="删除记录" onPress={() => confirm.set(r().id)} />
