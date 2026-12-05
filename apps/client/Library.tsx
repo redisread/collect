@@ -17,6 +17,9 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   const searching = signal(false);
   const menu = signal(false);
   const readerTools = signal(false);
+  let searchTrigger: ViewRef | undefined;
+  let menuTrigger: ViewRef | undefined;
+  let toolsTrigger: ViewRef | undefined;
   let returnFocus = "";
   const removedIndex = signal<number | null>(null);
   const folders = signal<Folder[]>([]);
@@ -314,19 +317,44 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     ["shift+/",()=>help.set(!help())],
     ["1",()=>column(1)], ["2",()=>column(2)], ["3",()=>column(3)],
   ] as const) cleanup(keymap.bind(key, () => { if (!searching()) void action(); }));
-  cleanup(keymap.bind("/", () => searching.set(true)));
-  cleanup(keymap.bind("escape", () => menu() ? menu.set(false) : readerTools() ? readerTools.set(false) : help() ? help.set(false) : searching() ? searching.set(false) : list()));
+  function openSearch() {
+    menu.set(false);
+    readerTools.set(false);
+    searching.set(true);
+  }
+  function closeSearch() {
+    searching.set(false);
+    if (wide() || !route().article) searchTrigger?.focus();
+    else detailFocus?.focus();
+  }
+  cleanup(keymap.bind("/", openSearch));
+  cleanup(keymap.bind("escape", () => {
+    if (searching()) closeSearch();
+    else if (menu()) {
+      menu.set(false);
+      if (wide() || !route().article) menuTrigger?.focus();
+      else detailFocus?.focus();
+    } else if (readerTools()) {
+      readerTools.set(false);
+      toolsTrigger?.focus();
+    } else if (help()) help.set(false);
+    else list();
+  }));
   cleanup(() => { alive = false; generation++; });
   void refresh();
 
   return <View style={{ flex: 1, gap: 8 }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       <If when={wide() || !route().article}>
-      <Action label="搜索文章" onPress={() => searching.set(!searching())} />
+      <Action label="搜索文章" expanded={searching()} onRef={ref => { searchTrigger = ref; }}
+        onPress={() => searching() ? closeSearch() : openSearch()} />
       <If when={!wide() && !route().subscriptions && !route().article}>
         <Action label="选择订阅" onPress={() => go({ ...route(), article: "", subscriptions: true })} />
       </If>
-      <Action label="更多选项" onPress={() => menu.set(!menu())} />
+      </If>
+      <If when={wide() || !route().article || menu()}>
+      <Action label="更多选项" expanded={menu()} onRef={ref => { menuTrigger = ref; }}
+        onPress={() => { searching.set(false); readerTools.set(false); menu.set(!menu()); }} />
       </If>
     </View>
     <If when={menu()}><View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
@@ -339,7 +367,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     <If when={help()}><Text style={{ color: foreground() }}>J / K 上下篇，^ / $ 第一篇或末篇，gg / G 正文顶部或底部，M 已读，S 收藏，L 稍后读，O 原文，E 提取，T 翻译，V 切换原文、译文和双语，R 刷新，/ 搜索，1 / 2 / 3 切换栏，Esc 返回，? 帮助。</Text></If>
     <If when={searching()}><SearchForm route={route()} feeds={feeds()} folders={folders()} onSearch={next => {
       searching.set(false); go(next);
-    }} onCancel={() => searching.set(false)} /></If>
+    }} onCancel={closeSearch} /></If>
     <If when={!!error()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">{error()}</Text></If>
     <View style={{ flex: 1, flexDirection: "row", gap: 10 }}>
       <If when={wide() || route().subscriptions}>
@@ -374,7 +402,9 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
           <Each of={active() ? [active()!] : []} key={item => item.id + ":" + (item.content ?? "")}>{item =>
             <Reader renderDocument={renderBody=><ArticleDocument browserTranslate={translateInBrowser} hideTools={!readerTools()} article={item()} renderBody={renderBody}/>} navigation={{
               next: (removedIndex() ?? (articles().findIndex(a => a.id === item().id) + 1)) < total() ? () => { void step(1); } : undefined,
-              toolsVisible: readerTools(), toggleTools: () => readerTools.set(!readerTools()),
+              toolsVisible: readerTools(),
+              onToolsRef: ref => { toolsTrigger = ref; },
+              toggleTools: () => { searching.set(false); menu.set(false); readerTools.set(!readerTools()); },
             }} onRef={ref=>{detailFocus=ref; if (pendingDetailFocus === item().id) { pendingDetailFocus=""; ref.focus(); }}} feed={feeds().find(f=>f.id===item().feedId)} onAutoExtract={autoExtract} article={item()} onStar={()=>flag("isStarred")} onRead={()=>flag("isRead")} onLater={()=>flag("isReadLater")} onOriginal={original} onExtract={extract} onBack={() => list()} onProgress={saveProgress} registerFlush={flush => { flushReader = flush; }} />
           }</Each>
           <If when={!active()}>

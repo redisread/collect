@@ -23,3 +23,9 @@ export async function saveAppearance(mode: Mode) {
 
 export const foreground = () => colorScheme() === "dark" ? "#e6ede8" : "#202923";
 export const inputColors = () => ({ color: foreground(), backgroundColor: colorScheme() === "dark" ? "#272d29" : "#ffffff", placeholderColor: colorScheme() === "dark" ? "#bcc7bf" : "#526259" });
+
+export const keyboardFocusRing = (color?: string) => ({
+  outlineWidth: 3,
+  outlineColor: color ?? (colorScheme() === "dark" ? "#2dd4bf" : "#0b6a61"),
+  outlineOffset: -3,
+});
