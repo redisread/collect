@@ -8,6 +8,8 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Map;
 import java.util.TreeMap;
 import org.json.JSONArray;
@@ -156,6 +158,52 @@ final class OfflineLibrary implements AutoCloseable {
                 save("article", id, body);
             }
             if (finishFavorite) discardFavorite(id);
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
+    }
+
+    void applyUnsubscribe(JSONArray selected, JSONArray retained) throws JSONException {
+        Set<String> feedIds = new HashSet<>();
+        for (int i = 0; i < selected.length(); i++) feedIds.add(selected.getString(i));
+        Map<String, JSONObject> kept = new HashMap<>();
+        for (int i = 0; i < retained.length(); i++) {
+            JSONObject row = retained.getJSONObject(i);
+            kept.put(row.getString("id"), row);
+        }
+        db.beginTransaction();
+        try {
+            for (String cursor : ids("SELECT id FROM documents WHERE kind='page'")) {
+                JSONObject page = read("page", cursor);
+                JSONArray rows = page.getJSONArray("articles");
+                for (int i = rows.length() - 1; i >= 0; i--) {
+                    JSONObject row = rows.getJSONObject(i);
+                    if (!feedIds.contains(row.getString("feedId"))) continue;
+                    JSONObject current = kept.get(row.getString("id"));
+                    if (current == null) rows.remove(i);
+                    else rows.put(i, current);
+                }
+                save("page", cursor, page);
+            }
+            for (String id : ids("SELECT id FROM documents WHERE kind='article'")) {
+                JSONObject article = read("article", id);
+                if (!feedIds.contains(article.getString("feedId"))) continue;
+                JSONObject current = kept.get(id);
+                if (current == null) db.delete("documents", "kind='article' AND id=?", new String[]{id});
+                else {
+                    for (java.util.Iterator<String> keys = current.keys(); keys.hasNext();) {
+                        String key = keys.next();
+                        article.put(key, current.get(key));
+                    }
+                    save("article", id, article);
+                }
+            }
+            JSONObject catalog = read("subscriptions", "feeds");
+            if (catalog != null) {
+                JSONArray feeds = catalog.getJSONArray("data");
+                for (int i = feeds.length() - 1; i >= 0; i--)
+                    if (feedIds.contains(feeds.getJSONObject(i).getString("id"))) feeds.remove(i);
+                save("subscriptions", "feeds", catalog);
+            }
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
     }

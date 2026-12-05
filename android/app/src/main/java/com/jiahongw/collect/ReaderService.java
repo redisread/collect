@@ -57,6 +57,7 @@ final class ReaderService {
                 catch (IOException offline) { /* Local sign-out still completes. */ }
                 return new JSONObject();
             }
+            if (action.equals("subscription")) return subscription(library, token, args);
             if (action.equals("sync")) {
                 JSONArray updates = new JSONArray();
                 for (String id : library.pending()) {
@@ -98,6 +99,63 @@ final class ReaderService {
             if (failure.status == 401) { vault.clear(); library.clear(); }
             throw failure;
         }
+    }
+
+    private JSONObject subscription(OfflineLibrary library, String token, JSONObject args) throws Exception {
+        String operation = args.getString("operation");
+        if (operation.equals("feeds") || operation.equals("folders")) {
+            try {
+                JSONObject list = request("GET", "/api/" + operation, token, null);
+                library.save("subscriptions", operation, list);
+                return list;
+            } catch (IOException unavailable) {
+                JSONObject cached = library.read("subscriptions", operation);
+                if (cached == null) throw new Failure("订阅列表尚未缓存，请联网刷新");
+                return cached;
+            }
+        }
+        String path;
+        String method = "POST";
+        JSONObject body = new JSONObject(args.toString());
+        body.remove("operation");
+        switch (operation) {
+            case "addFeed": path = "/api/feeds"; break;
+            case "moveFeeds": path = "/api/feeds/batch/move"; break;
+            case "addFolder": path = "/api/folders"; break;
+            case "orderFolders": path = "/api/folders/reorder"; break;
+            case "updateFeed":
+            case "renameFolder":
+            case "removeFolder": {
+                String id = body.getString("id");
+                if (id.isEmpty() || id.equals(".") || id.equals("..")) throw new Failure("无效的订阅或文件夹");
+                body.remove("id");
+                path = (operation.equals("updateFeed") ? "/api/feeds/" : "/api/folders/") + Uri.encode(id);
+                method = operation.equals("removeFolder") ? "DELETE" : "PUT";
+                break;
+            }
+            case "unsubscribe":
+                // Serialize this with favorite edits on the native request queue.
+                // The server deletes unstarred articles as part of unsubscribe.
+                for (String id : library.pending()) {
+                    try {
+                        JSONObject row = sendFavorite(library, id, token);
+                        if (row.optBoolean("conflict")) throw new Failure("收藏状态已在其他设备修改，请核对后再退订");
+                    } catch (IOException unavailable) {
+                        throw new Failure("尚有收藏未同步，请联网后再退订");
+                    }
+                }
+                path = "/api/feeds/batch/unsubscribe";
+                break;
+            default: throw new Failure("未知订阅操作");
+        }
+        JSONObject result;
+        try { result = request(method, path, token, method.equals("DELETE") ? null : body); }
+        catch (IOException unavailable) { throw new Failure("暂时无法确认操作结果，请联网刷新后重试"); }
+        if (operation.equals("unsubscribe")) {
+            JSONObject change = result.getJSONObject("data");
+            library.applyUnsubscribe(body.getJSONArray("ids"), change.getJSONArray("articles"));
+        }
+        return result;
     }
 
     private JSONObject fetchCached(OfflineLibrary library, String kind, String id, String path, String token) throws Exception {
@@ -156,7 +214,7 @@ final class ReaderService {
             if (status == 409) {
                 try (BufferedReader input = new BufferedReader(new InputStreamReader(connection.getErrorStream(), StandardCharsets.UTF_8))) {
                     JSONObject envelope = readJson(input);
-                    throw new Failure(status, "文章已在其他设备更新，请刷新后重试", envelope.optJSONObject("data"));
+                    throw new Failure(status, envelope.optString("error", envelope.optString("message", "数据已变化，请刷新后重试")), envelope.optJSONObject("data"));
                 }
             }
             if (status < 200 || status >= 300) throw new Failure(status, token == null ? "登录失败，请检查邮箱和密码" : "服务请求失败", null);

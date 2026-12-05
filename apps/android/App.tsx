@@ -2,6 +2,9 @@ import { cleanup, host, mount, signal, Scroll, Text, View } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import { Input, TextView } from "nsh/base";
 import { ArticleRow } from "../client/ArticleRow";
+import { Subscriptions } from "../client/Subscriptions";
+import type { ManageTab } from "../client/navigation";
+import { subscriptions } from "./subscriptions";
 import { Action } from "../client/Action";
 import { foreground, inputColors } from "../client/appearance";
 import type { Article } from "../client/api";
@@ -14,6 +17,8 @@ async function call<T>(name: string, args = {}): Promise<T> {
 }
 
 function App() {
+  const managing = signal(false);
+  const tab = signal<ManageTab>("feeds");
   const signedIn = signal(false);
   const busy = signal(false);
   const message = signal("");
@@ -26,17 +31,24 @@ function App() {
   const pending = signal(false);
   const offlinePage = signal(false);
   const retry = setInterval(() => {
-    if (pending() && signedIn() && !busy()) void run(sync);
+    if (pending() && signedIn() && !managing() && !busy()) void run(sync);
   }, 5000);
   cleanup(() => clearInterval(retry));
 
   cleanup(BackHandler.on("press", () => {
+    if (managing()) { closeManagement(); return true; }
     if (!current()) return false;
     if (!busy()) current.set(null);
     return true;
   }));
 
+  function closeManagement() {
+    managing.set(false);
+    void run(() => load());
+  }
+
   function reset() {
+    managing.set(false);
     signedIn.set(false);
     current.set(null);
     pending.set(false);
@@ -114,9 +126,14 @@ function App() {
         password.set(""); signedIn.set(true); await load();
       })}/>
     </If>
-    <If when={signedIn() && !current()}>
+    <If when={signedIn() && managing()}>
+      <Subscriptions operations={subscriptions} tab={tab()} onTab={value => tab.set(value)}
+        onBack={closeManagement} onExpired={reset}/>
+    </If>
+    <If when={signedIn() && !current() && !managing()}>
       <Text style={{fontSize: 28, fontWeight: "bold", color: foreground()}}>文章</Text>
       <View style={{flexDirection: "row", gap: 8}}>
+        <Action label="管理订阅" onPress={() => { if (!busy()) { tab.set("feeds"); managing.set(true); } }}/>
         <Action label="刷新" onPress={() => void run(() => load())}/>
         <Action label="退出登录" onPress={() => void run(async () => { try { await call("logout"); } finally { reset(); } })}/>
       </View>
