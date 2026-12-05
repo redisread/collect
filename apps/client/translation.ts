@@ -1,10 +1,10 @@
-import { api, data } from "./api";
+import { api, data, RequestError } from "./api";
 import type { AiProfile } from "../../frontend/src/lib/store/aiSettingsStore";
 import type { TranslationHistoryResponse } from "../../frontend/src/lib/types";
 
 export type { AiProfile };
 type Providers = { profiles: AiProfile[]; activeProfileId: string | null };
-type Output = { bilingualHtml: string; targetLang: string };
+export type Output = { translatedHtml: string; bilingualHtml: string; targetLang: string };
 type Job = Output & { id: string; completed: number; total: number; complete: boolean; failed: number; pending: number; halted?: string; progressVersion: string };
 const profilePath = (id: string) => "ai-profiles/" + encodeURIComponent(id);
 export const translations = {
@@ -18,13 +18,19 @@ export const translations = {
   forget: (account: string, id: string) => data("translations/history/" + encodeURIComponent(id), "DELETE", undefined, false, account),
 };
 
-export async function translateArticle(articleId: string, content: string, alive: () => boolean, progress: (done: number, total: number) => void) {
+export async function translateArticle(articleId: string, content: string, alive: () => boolean, progress: (done: number, total: number) => void, onDefaultFailure: (account: string, language: string) => void) {
   const account = (await api.profile()).id;
   const [settings, providers] = await Promise.all([api.preferences(account), translations.providers(account)]);
   const targetLang = settings.translationTargetLanguage;
   const profile = providers.profiles.find(p => p.id === providers.activeProfileId);
   if (!alive()) return null;
-  if (!profile) return data<Output>("translate", "POST", { articleId, content, targetLang }, false, account);
+  if (!profile) {
+    try { return await data<Output>("translate", "POST", { articleId, content, targetLang }, false, account); }
+    catch (error) {
+      if (error instanceof RequestError && error.status === 502 && alive()) onDefaultFailure(account,targetLang);
+      throw error;
+    }
+  }
   let job = await data<Job>("ai-translate/start", "POST", { articleId, content, targetLang, profileId: profile.id, revision: profile.revision }, false, account);
   let retryFailed = !!job.failed;
   while (alive() && !job.complete) {
@@ -33,5 +39,5 @@ export async function translateArticle(articleId: string, content: string, alive
     retryFailed = false;
     if (job.halted || (!job.complete && !job.pending && job.failed)) throw new Error(job.halted || "部分段落失败，点击继续翻译重试");
   }
-  return alive() ? { bilingualHtml: job.bilingualHtml, targetLang } : null;
+  return alive() ? { translatedHtml: job.translatedHtml, bilingualHtml: job.bilingualHtml, targetLang } : null;
 }

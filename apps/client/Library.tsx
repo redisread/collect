@@ -22,7 +22,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   let generation = 0;
   let loadedFeed: string | undefined;
   let page = 1;
-  const compact = signal(false), help = signal(false), dragging = signal("");
+  const help = signal(false), dragging = signal("");
   const dropZones = new Map<string, ViewRef>();
   let savingStar = false;
   function feedGesture(id: string) {
@@ -114,6 +114,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
           void saveProgress(item.id, pending.value, pending.keys);
         }
         active.set(item);
+        articles.update(rows=>rows.map(row=>row.id===item.id ? {...row,isRead:item.isRead} : row));
         if (target.searchFilter === "unread") {
           const result = await api.list(target, 1);
           if (ticket !== generation) return;
@@ -241,7 +242,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   cleanup(keymap.bind("s", () => { if (!searching()) void flag("isStarred"); }));
   for (const [key, action] of [
     ["m", () => flag("isRead")], ["l", () => flag("isReadLater")], ["o",original], ["e",extract],
-    ["r",refresh], ["v",()=>compact.set(!compact())], ["shift+6",()=>edge(false)], ["shift+4",()=>edge(true)],
+    ["r",refresh], ["shift+6",()=>edge(false)], ["shift+4",()=>edge(true)],
     ["shift+/",()=>help.set(!help())],
     ["1",()=>go({...route(),article:"",subscriptions:true})], ["2",()=>list()], ["3",()=>{ if (!active() && articles()[0]) open(articles()[0].id); }],
   ] as const) cleanup(keymap.bind(key, () => { if (!searching()) void action(); }));
@@ -262,7 +263,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
         <Action label="选择订阅" onPress={() => go({ ...route(), article: "", subscriptions: true })} />
       </If>
     </View>
-    <If when={help()}><Text>J / K 上下篇，^ / $ 第一篇或末篇，gg / G 正文顶部或底部，M 已读，S 收藏，L 稍后读，O 原文，E 提取，T 翻译，V 切换密度，R 刷新，/ 搜索，1 / 2 / 3 切换栏，Esc 返回，? 帮助。</Text></If>
+    <If when={help()}><Text>J / K 上下篇，^ / $ 第一篇或末篇，gg / G 正文顶部或底部，M 已读，S 收藏，L 稍后读，O 原文，E 提取，T 翻译，V 切换原文、译文和双语，R 刷新，/ 搜索，1 / 2 / 3 切换栏，Esc 返回，? 帮助。</Text></If>
     <If when={searching()}><SearchForm route={route()} feeds={feeds()} folders={folders()} onSearch={next => {
       searching.set(false); go(next);
     }} onCancel={() => searching.set(false)} /></If>
@@ -290,14 +291,14 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
           <Text style={{ fontWeight: "bold" }}>{route().query ? "搜索：" + route().query : route().group ? groups().find(g => g.id === route().group)?.name ?? "智能分组" : route().searchFilter === "read_later" ? "稍后读" : route().starred ? "我的收藏" : feeds().find(f => f.id === route().feed)?.title ?? "全部文章"}</Text>
           <Scroll style={{ flex: 1 }}><View style={{ gap: 6 }}>
             <If when={!loading() && !error() && !articles().length}><Text>暂无文章</Text></If>
-            <Each of={articles()}>{row => <ArticleRow article={row()} compact={compact()} onFlag={field=>flag(field,row())} onOpen={() => open(row().id)} />}</Each>
+            <Each of={articles()}>{row => <ArticleRow article={row()} onFlag={field=>flag(field,row())} onOpen={() => open(row().id)} />}</Each>
             <If when={articles().length < total()}><Action label="加载更多" onPress={more} /></If>
           </View></Scroll>
         </View>
       </If>
       <If when={wide() || !!route().article}>
         <View style={{ flex: 1, gap: 8 }}>
-          <Each of={active() ? [active()!] : []} key={item => item.id}>{item =>
+          <Each of={active() ? [active()!] : []} key={item => item.id + ":" + (item.content ?? "")}>{item =>
             <Reader article={item()} onStar={()=>flag("isStarred")} onRead={()=>flag("isRead")} onLater={()=>flag("isReadLater")} onOriginal={original} onExtract={extract} onBack={() => list()} onProgress={saveProgress} registerFlush={flush => { flushReader = flush; }} />
           }</Each>
           <If when={!active()}>
