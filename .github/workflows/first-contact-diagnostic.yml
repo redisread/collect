@@ -1,0 +1,60 @@
+name: Diagnostic only - iOS 26 first touch lifecycle
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize]
+    paths: ['.github/workflows/first-contact-diagnostic.yml', 'scripts/diagnostics/first-contact-*']
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'diag/ios26-first-contact'
+    runs-on: macos-26
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { first: '26.4.1', second: '26.5' }
+          - { first: '26.5', second: '26.4.1' }
+    name: First touch (${{ matrix.first }} then ${{ matrix.second }})
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: diagnostic
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 6107589d70184e1ae11dfd572aef5337f93684ce
+          path: source
+          persist-credentials: false
+      - name: Pin the image, compiler, SDK and both supported runtimes
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'Image %s %s, macOS %s, %s\n' "$ImageOS" "$ImageVersion" "$(sw_vers -productVersion)" "$(uname -m)" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ "$ImageVersion" == 20261130.0538.1 && $(uname -m) == arm64 ]]
+          expected=$'Xcode 26.6\nBuild version 17F113'
+          for app in /Applications/Xcode*.app; do
+            export DEVELOPER_DIR="$app/Contents/Developer"
+            if [[ $(xcodebuild -version) == "$expected" ]]; then break; fi
+          done
+          [[ $(xcodebuild -version) == "$expected" && $(xcrun --sdk iphonesimulator --show-sdk-version) == 26.5 ]]
+          xcodebuild -version | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "SDK $(xcrun --sdk iphonesimulator --show-sdk-version)" >> "$GITHUB_STEP_SUMMARY"
+          xcrun simctl list runtimes | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+      - name: Build the unchanged main fixture once for both devices
+        id: build
+        working-directory: source
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == 6107589d70184e1ae11dfd572aef5337f93684ce ]]
+          bash mobile/scripts/prepare-nsh.sh
+          xcodebuild -project mobile/Collect.xcodeproj -scheme Collect -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/first-contact-dd" ARCHS=arm64 CODE_SIGN_IDENTITY=- COLLECT_API_URL=http://127.0.0.1:9 build-for-testing -quiet
+      - name: First fresh device (${{ matrix.first }})
+        run: bash diagnostic/scripts/diagnostics/first-contact-case.sh ${{ matrix.first }}
+      - name: Second fresh device (${{ matrix.second }})
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash diagnostic/scripts/diagnostics/first-contact-case.sh ${{ matrix.second }}
