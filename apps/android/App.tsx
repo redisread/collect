@@ -48,6 +48,7 @@ function App() {
   const groupPage = signal(0);
   const groupTotal = signal(0);
   const groupError = signal("");
+  const groupRetryPage = signal<number | null>(null);
   const groupDirectoryError = signal("");
   const directoryOpen = signal(false);
   const collapsedFolders = signal(new Set<string>());
@@ -94,6 +95,7 @@ function App() {
     groupPage.set(0);
     groupTotal.set(0);
     groupError.set("");
+    groupRetryPage.set(null);
     groupDirectoryError.set("");
     directoryOpen.set(false);
     collapsedFolders.set(new Set());
@@ -153,6 +155,7 @@ function App() {
     groupPage.set(0);
     groupTotal.set(0);
     groupError.set("");
+    groupRetryPage.set(null);
     rows.set([]);
     next.set(null);
     offlinePage.set(false);
@@ -170,12 +173,14 @@ function App() {
       if (selectedGroupId() !== groupId) return;
       rows.set(pageNumber === 1 ? result.articles : [...new Map([...rows(), ...result.articles].map(row => [row.id, row])).values()]);
       groupPage.set(pageNumber);
+      groupRetryPage.set(null);
       groupTotal.set(result.total);
       next.set(null);
       offlinePage.set(false);
     } catch (error) {
       const detail = error instanceof Error ? error.message : "智能分组加载失败，请重试";
       groupError.set(detail);
+      groupRetryPage.set(pageNumber);
       message.set(detail);
       throw error;
     }
@@ -183,6 +188,7 @@ function App() {
 
   function selectSmartGroup(groupId: string) {
     void run(async () => {
+      closeSearch();
       selectedFeedId.set("");
       selectedFolderId.set(null);
       selectedGroupId.set(groupId);
@@ -191,6 +197,7 @@ function App() {
       groupPage.set(0);
       groupTotal.set(0);
       groupError.set("");
+      groupRetryPage.set(null);
       offlinePage.set(false);
       message.set("");
       directoryOpen.set(false);
@@ -504,7 +511,10 @@ function App() {
       <If when={directoryOpen()}>
         <Scroll style={{maxHeight: 240}}>
           <If when={!!groupDirectoryError()}><Text style={{color: foreground()}}>{groupDirectoryError()}</Text></If>
-          <Action label="刷新智能分组" onPress={() => void run(async () => { await refreshSmartGroups(); })}/>
+          <Action label="刷新智能分组" onPress={() => void run(async () => {
+            const removed = await refreshSmartGroups();
+            if (removed) await load();
+          })}/>
           <Action primary={!selectedGroupId() && !selectedFeedId() && selectedFolderId() === null} label="全部文章" onPress={showAllArticles}/>
           <If when={smartGroups().length > 0}><Text style={{color: foreground(), fontWeight: "bold", paddingVertical: 6}}>智能分组</Text></If>
           <Each of={smartGroups()} key={group => group.id}>{group =>
@@ -533,7 +543,7 @@ function App() {
       <Text style={{color: foreground()}}>{selectedGroupId() ? smartGroups().find(group => group.id === selectedGroupId())?.name ?? "智能分组" : selectedFolderId() === "" ? "未分类" : selectedFolderId() !== null ? folders().find(folder => folder.id === selectedFolderId())?.name ?? "文件夹信息不可用" : selectedFeedId() ? feeds().find(feed => feed.id === selectedFeedId())?.title ?? "订阅文章" : "全部文章"}</Text>
       <If when={!!selectedGroupId()}><Text style={{color: foreground()}}>{groupTotal()} 篇</Text></If>
       <If when={!!groupError()}>
-        <Action label="重试加载智能分组" onPress={() => void run(() => loadSmartGroup(selectedGroupId(), Math.max(1, groupPage() + 1)))}/>
+        <Action label="重试加载智能分组" onPress={() => void run(() => loadSmartGroup(selectedGroupId(), groupRetryPage() ?? Math.max(1, groupPage() + 1)))}/>
         <Action label="刷新智能分组" onPress={() => void run(async () => {
           const removed = await refreshSmartGroups();
           if (removed) await load();
