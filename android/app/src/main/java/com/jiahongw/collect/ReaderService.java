@@ -102,10 +102,13 @@ final class ReaderService {
             if (action.equals("articles")) {
                 String after = args.optString("after");
                 String feedId = args.optString("feedId");
-                String cacheKey = (feedId.isEmpty() ? "all:" : "feed:" + feedId + ":") + after;
+                String folderId = args.has("folderId") && !args.isNull("folderId") ? args.getString("folderId") : null;
+                String cacheKey = folderId != null ? "folder:" + folderId + ":" + after
+                        : (feedId.isEmpty() ? "all:" : "feed:" + feedId + ":") + after;
                 String path = "/api/native/articles?after=" + Uri.encode(after);
                 if (!feedId.isEmpty()) path += "&feedId=" + Uri.encode(feedId);
-                JSONObject page = fetchCached(library, "page", cacheKey, path, token, feedId, after);
+                if (folderId != null) path += "&folderId=" + Uri.encode(folderId);
+                JSONObject page = fetchCached(library, "page", cacheKey, path, token, feedId, after, folderId);
                 return library.pageWithLocalEdits(page);
             }
             String id = args.getString("id");
@@ -243,10 +246,14 @@ final class ReaderService {
     }
 
     private JSONObject fetchCached(OfflineLibrary library, String kind, String id, String path, String token, String feedId, String after) throws Exception {
+        return fetchCached(library, kind, id, path, token, feedId, after, null);
+    }
+
+    private JSONObject fetchCached(OfflineLibrary library, String kind, String id, String path, String token, String feedId, String after, String folderId) throws Exception {
         JSONObject fresh;
         try { fresh = request("GET", path, token, null).getJSONObject("data"); }
         catch (IOException offline) {
-            JSONObject cached = kind.equals("page") ? library.cachedPage(after, feedId) : library.read(kind, id);
+            JSONObject cached = kind.equals("page") ? library.cachedPage(after, feedId, folderId) : library.read(kind, id);
             if (cached == null) throw new Failure(kind.equals("article") ? "这篇正文尚未缓存，请联网打开" : "尚无离线列表，请联网刷新");
             return cached.put("offline", true);
         }

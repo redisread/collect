@@ -3,9 +3,9 @@ import { automaticallyExtract } from "../lib/automatic-extraction";
 import { nativeContent } from "../lib/native-content";
 import { Hono } from "hono";
 import { z } from "zod";
-import { and, eq, gt, asc } from "drizzle-orm";
+import { and, eq, gt, asc, inArray, isNull } from "drizzle-orm";
 import { getDb } from "../db";
-import { articles, session } from "../db/schema";
+import { articles, feeds, session } from "../db/schema";
 import { authMiddleware } from "../middleware/auth";
 import type { CloudflareEnv } from "../types";
 
@@ -29,7 +29,15 @@ app.get("/sync", async c => {
 // Keyset paging allows a full reconciliation without carrying article bodies.
 app.get("/articles", async c => {
   const cursor = c.req.query("after") || "";
-  const rows = await getDb(c.env.DB).select(nativeArticleFields).from(articles).where(and(eq(articles.userId, c.get("userId")), gt(articles.id, cursor), c.req.query("feedId") ? eq(articles.feedId, c.req.query("feedId")!) : undefined))
+  const db = getDb(c.env.DB);
+  const userId = c.get("userId");
+  const feedId = c.req.query("feedId");
+  const folderId = c.req.query("folderId");
+  const folderScope = folderId === undefined ? undefined : inArray(articles.feedId,
+    db.select({ id: feeds.id }).from(feeds).where(and(eq(feeds.userId, userId),
+      isNull(feeds.unsubscribedAt),
+      folderId === "" ? isNull(feeds.folderId) : eq(feeds.folderId, folderId))));
+  const rows = await db.select(nativeArticleFields).from(articles).where(and(eq(articles.userId, userId), gt(articles.id, cursor), feedId ? eq(articles.feedId, feedId) : undefined, folderScope))
     .orderBy(asc(articles.id)).limit(200);
   return c.json({ success: true, data: { articles: rows, next: rows.length === 200 ? rows.at(-1)!.id : null } });
 });

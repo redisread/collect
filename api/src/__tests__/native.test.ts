@@ -27,6 +27,50 @@ it("prefetches a body without marking it read and isolates owners", async () => 
   const json = await (await request("/native/articles")).json() as { data: { articles: { id: string }[] } };
   expect(json.data.articles.map(a => a.id)).toEqual(["a"]);
 });
+it("keeps legacy all/feed scopes while paging a folder as one ID-ordered collection", async () => {
+  database.sqlite.exec(`
+    INSERT INTO folders(id,user_id,name) VALUES ('folder-a','owner','A'),('folder-b','owner','B'),('foreign-folder','other','Private'),('empty-folder','owner','Empty');
+    INSERT INTO feeds(id,user_id,folder_id,title,url,feed_url) VALUES
+      ('a-one','owner','folder-a','A One','https://a1.test','https://a1.test/rss'),
+      ('a-two','owner','folder-a','A Two','https://a2.test','https://a2.test/rss'),
+      ('b-one','owner','folder-b','B One','https://b1.test','https://b1.test/rss'),
+      ('loose','owner',NULL,'Loose','https://loose.test','https://loose.test/rss'),
+      ('unsubscribed','owner','folder-a','Unsubscribed','https://old.test','https://old.test/rss'),
+      ('foreign-feed','other','foreign-folder','Private','https://private.test','https://private.test/rss');
+    UPDATE feeds SET unsubscribed_at='2026-01-01T00:00:00Z' WHERE id='unsubscribed';
+  `);
+  const insert = database.sqlite.prepare("INSERT INTO articles(id,user_id,feed_id,title,url) VALUES (?,'owner',?,'Article',?)");
+  const expected: string[] = [];
+  for (let i = 0; i < 202; i++) {
+    const id = `folder-a-${String(i).padStart(3, '0')}`;
+    expected.push(id);
+    insert.run(id, i % 2 ? 'a-one' : 'a-two', `https://a.test/${i}`);
+  }
+  insert.run('folder-b-only','b-one','https://b1.test/post');
+  insert.run('loose-only','loose','https://loose.test/post');
+  insert.run('old-source-only','unsubscribed','https://old.test/post');
+
+  const page = async (query: string) => (await request(`/native/articles${query}`)).json() as Promise<{data:{articles:Array<{id:string;feedId:string}>;next:string|null}}>;
+  const first = await page('?folderId=folder-a');
+  expect(first.data.articles.map(row => row.id)).toEqual(expected.slice(0, 200));
+  expect(first.data.articles.every(row => row.feedId === 'a-one' || row.feedId === 'a-two')).toBe(true);
+  expect(first.data.next).toBe(expected[199]);
+  const second = await page(`?folderId=folder-a&after=${first.data.next}`);
+  expect(second.data.articles.map(row => row.id)).toEqual(expected.slice(200));
+  expect(second.data.next).toBeNull();
+
+  expect((await page('?folderId=folder-b')).data.articles.map(row => row.id)).toEqual(['folder-b-only']);
+  expect((await page('?folderId=')).data.articles.map(row => row.id)).toEqual(['a','loose-only']);
+  expect((await page('?folderId=empty-folder')).data.articles).toEqual([]);
+  expect((await page('?folderId=not-owned')).data.articles).toEqual([]);
+  expect((await page('?folderId=foreign-folder')).data.articles).toEqual([]);
+  expect((await page('?feedId=a-one')).data.articles.map(row => row.id)).toEqual(expected.filter((_, i) => i % 2 === 1));
+  const legacyFirst = await page('');
+  expect(legacyFirst.data.articles).toHaveLength(200);
+  expect(legacyFirst.data.next).toBeTruthy();
+  const legacySecond = await page(`?after=${legacyFirst.data.next}`);
+  expect(legacySecond.data.articles.map(row => row.id)).toEqual(['folder-a-199','folder-a-200','folder-a-201','folder-b-only','loose-only']);
+});
 it("detects stale updates including a field changing back to its old value", async () => {
   database.sqlite.exec("UPDATE articles SET is_read=1 WHERE id='a'; UPDATE articles SET is_read=0 WHERE id='a';");
   expect((await change("isRead", true, 0)).status).toBe(409);

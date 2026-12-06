@@ -144,23 +144,25 @@ final class OfflineLibrary implements AutoCloseable {
 
     // Online cursors may point at evicted pages. Rebuild a keyset over the rows
     // actually on disk, including opened articles whose original page was evicted.
-    JSONObject cachedPage(String after, String feedId) throws JSONException {
+    JSONObject cachedPage(String after, String feedId, String folderId) throws JSONException {
         List<String> pages = ids("SELECT id FROM documents WHERE kind='page' ORDER BY rowid");
         List<String> bodies = ids("SELECT id FROM documents WHERE kind='article'");
+        Set<String> folderFeeds = folderId == null ? null : cachedFolderFeeds(folderId);
+        if (folderId != null && folderFeeds == null) return null;
         if (pages.isEmpty() && bodies.isEmpty()) return null;
         TreeMap<String, JSONObject> rows = new TreeMap<>();
         for (String cursor : pages) {
             JSONArray articles = read("page", cursor).getJSONArray("articles");
             for (int i = 0; i < articles.length(); i++) {
                 JSONObject row = articles.getJSONObject(i);
-                if (!feedId.isEmpty() && !feedId.equals(row.optString("feedId"))) continue;
+                if (!matchesScope(row, feedId, folderId, folderFeeds)) continue;
                 rows.put(row.getString("id"), row);
             }
         }
         for (String id : bodies) {
             if (rows.containsKey(id)) continue;
             JSONObject item = read("article", id);
-            if (!feedId.isEmpty() && !feedId.equals(item.optString("feedId"))) continue;
+            if (!matchesScope(item, feedId, folderId, folderFeeds)) continue;
             item.remove("content");
             item.remove("contentText");
             item.remove("images");
@@ -177,6 +179,44 @@ final class OfflineLibrary implements AutoCloseable {
             page.put(row);
         }
         return new JSONObject().put("articles", page).put("next", next);
+    }
+
+    private boolean matchesScope(JSONObject row, String feedId, String folderId, Set<String> folderFeeds) {
+        String rowFeedId = row.optString("feedId");
+        if (folderId != null) return folderFeeds.contains(rowFeedId);
+        return feedId.isEmpty() || feedId.equals(rowFeedId);
+    }
+
+    // Folder membership is trusted offline only when both last-confirmed catalogs
+    // establish the folder and its current member feeds. Unknown relationships must
+    // never widen a folder view into the all-articles cache.
+    private Set<String> cachedFolderFeeds(String folderId) throws JSONException {
+        JSONObject feedCatalog = read("subscriptions", "feeds");
+        JSONArray feedRows = feedCatalog == null ? null : feedCatalog.optJSONArray("data");
+        if (feedRows == null) return null;
+
+        if (!folderId.isEmpty()) {
+            JSONObject folderCatalog = read("subscriptions", "folders");
+            JSONArray folderRows = folderCatalog == null ? null : folderCatalog.optJSONArray("data");
+            if (folderRows == null) return null;
+            boolean knownFolder = false;
+            for (int i = 0; i < folderRows.length(); i++) {
+                if (folderId.equals(folderRows.getJSONObject(i).optString("id"))) {
+                    knownFolder = true;
+                    break;
+                }
+            }
+            if (!knownFolder) return null;
+        }
+
+        Set<String> memberIds = new HashSet<>();
+        for (int i = 0; i < feedRows.length(); i++) {
+            JSONObject feed = feedRows.getJSONObject(i);
+            if (feed.has("unsubscribedAt") && !feed.isNull("unsubscribedAt")) continue;
+            String memberFolderId = feed.isNull("folderId") ? "" : feed.optString("folderId");
+            if (folderId.equals(memberFolderId)) memberIds.add(feed.optString("id"));
+        }
+        return memberIds;
     }
 
     JSONObject pageWithLocalEdits(JSONObject page) throws JSONException {
