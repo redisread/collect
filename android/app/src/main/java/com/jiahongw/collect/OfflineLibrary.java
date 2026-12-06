@@ -153,7 +153,7 @@ final class OfflineLibrary implements AutoCloseable {
         if (folderId != null) {
             // Keep the exact empty response as a fallback for a folder with no
             // matching cached rows. Newer rows from other cached scopes must win.
-            JSONObject scopedPage = read("page", "folder:" + folderId + ":" + after);
+            JSONObject scopedPage = read("page", pageCacheKey(feedId, folderId, after));
             scopedRows = scopedPage == null ? null : scopedPage.optJSONArray("articles");
         }
         if (pages.isEmpty() && bodies.isEmpty()) return null;
@@ -191,9 +191,16 @@ final class OfflineLibrary implements AutoCloseable {
         return new JSONObject().put("articles", page).put("next", next);
     }
 
+    String pageCacheKey(String feedId, String folderId, String after) {
+        if (folderId != null) {
+            return "folder:" + folderId + (feedId.isEmpty() ? "" : ":feed:" + feedId) + ":" + after;
+        }
+        return (feedId.isEmpty() ? "all:" : "feed:" + feedId + ":") + after;
+    }
+
     private boolean matchesScope(JSONObject row, String feedId, String folderId, Set<String> folderFeeds) {
         String rowFeedId = row.optString("feedId");
-        if (folderId != null) return folderFeeds.contains(rowFeedId);
+        if (folderId != null && !folderFeeds.contains(rowFeedId)) return false;
         return feedId.isEmpty() || feedId.equals(rowFeedId);
     }
 

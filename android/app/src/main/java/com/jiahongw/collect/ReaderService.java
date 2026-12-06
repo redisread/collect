@@ -103,8 +103,7 @@ final class ReaderService {
                 String after = args.optString("after");
                 String feedId = args.optString("feedId");
                 String folderId = args.has("folderId") && !args.isNull("folderId") ? args.getString("folderId") : null;
-                String cacheKey = folderId != null ? "folder:" + folderId + ":" + after
-                        : (feedId.isEmpty() ? "all:" : "feed:" + feedId + ":") + after;
+                String cacheKey = library.pageCacheKey(feedId, folderId, after);
                 String path = "/api/native/articles?after=" + Uri.encode(after);
                 if (!feedId.isEmpty()) path += "&feedId=" + Uri.encode(feedId);
                 if (folderId != null) path += "&folderId=" + Uri.encode(folderId);

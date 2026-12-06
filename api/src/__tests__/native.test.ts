@@ -65,6 +65,10 @@ it("keeps legacy all/feed scopes while paging a folder as one ID-ordered collect
   expect((await page('?folderId=not-owned')).data.articles).toEqual([]);
   expect((await page('?folderId=foreign-folder')).data.articles).toEqual([]);
   expect((await page('?feedId=a-one')).data.articles.map(row => row.id)).toEqual(expected.filter((_, i) => i % 2 === 1));
+  expect((await page('?folderId=folder-a&feedId=a-one')).data.articles.map(row => row.id)).toEqual(expected.filter((_, i) => i % 2 === 1));
+  expect((await page('?folderId=folder-a&feedId=a-two')).data.articles.map(row => row.id)).toEqual(expected.filter((_, i) => i % 2 === 0));
+  expect((await page('?folderId=folder-a&feedId=b-one')).data.articles).toEqual([]);
+  expect((await page('?folderId=&feedId=loose')).data.articles.map(row => row.id)).toEqual(['loose-only']);
   const legacyFirst = await page('');
   expect(legacyFirst.data.articles).toHaveLength(200);
   expect(legacyFirst.data.next).toBeTruthy();
