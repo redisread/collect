@@ -425,6 +425,90 @@ regression('OPML owns a displaced confirmation across unmount even if the POST o
   assert.equal(feeds.length, before + 1);
 });
 
+regression('OPML direct polling updates the unselected history row while history is unavailable', async t => {
+  const older = opmlRow('older', 'running');
+  const { page, button, reads, feeds, unavailable } = await concurrentImports(t, [opmlRow('preview'), older], { failures: ['history'] });
+  await button('older.opml · 导入中').waitFor();
+  unavailable.add('history');
+  await page.getByText('历史暂不可用').waitFor();
+  const before = feeds.length, refreshed = page.waitForResponse(`${origin}/api/feeds`);
+  older.status = 'completed';
+  await refreshed;
+  assert.deepEqual(feeds.slice(before), [['older']]);
+  await button('older.opml · 已完成').waitFor();
+  assert.deepEqual(await page.getByRole('button', { name: /\.opml ·/ }).allTextContents(), ['preview.opml · 待确认', 'older.opml · 已完成']);
+  assert.ok(await button('确认导入').isVisible(), 'the preview remains selected');
+  assert.ok(reads.includes('older'));
+});
+
+regression('OPML manual catalogue refresh clears failure guidance on the selected completed job', async t => {
+  const a = opmlRow('selected', 'running');
+  const { page, button, tab, reads } = await concurrentImports(t, [a]);
+  let attempts = 0;
+  await page.route(`${origin}/api/feeds`, route => route.fulfill({ json: ++attempts === 1 ? { success: false } :
+    { success: true, data: [{ id: a.id, title: a.id, feedUrl: 'https://example.test/selected', folderId: null }] } }));
+  a.status = 'completed';
+  const failedGuidance = page.getByText(/已新增 1 个订阅，但订阅列表尚未刷新/);
+  await failedGuidance.waitFor();
+  const atRest = reads.length;
+  await button('刷新管理列表').click();
+  await button('刷新管理列表').waitFor({ state: 'hidden' });
+  assert.equal(attempts, 2);
+  await failedGuidance.waitFor({ state: 'hidden' });
+  await page.getByText(/新增 1 个订阅/).waitFor();
+  assert.equal(reads.length, atRest, 'updating the guidance does not require refetching the job');
+  await tab('订阅').click();
+  await page.getByRole('checkbox', { name: '选择 selected', exact: true }).waitFor();
+});
+
+for (const recovers of ['history', 'detail']) {
+  regression(`OPML manual retry recovers ${recovers} independently after history and selected detail both fail`, async t => {
+    const a = { ...opmlRow('outside', 'running'), total: 3 }, peer = opmlRow('peer', 'running');
+    const rows = [...previews(18), peer, a];
+    const { page, button, feeds, unavailable } = await concurrentImports(t, rows, { failures: ['history', 'outside'] });
+    await button('outside.opml · 导入中').click();
+    const detail = page.getByText(/^共 3 项/);
+    await detail.waitFor();
+    rows.unshift(opmlRow('newest'));
+    unavailable.add('history'); unavailable.add('outside');
+    peer.status = 'completed'; // No healthy running job remains to mask what the retry button does.
+    await page.getByText(/历史暂不可用/).waitFor();
+    await page.getByText(/稍后再试/).waitFor();
+    const before = feeds.length;
+    unavailable.delete(recovers === 'history' ? 'history' : 'outside');
+    if (recovers === 'detail') a.status = 'completed';
+    await button('重新读取任务').click();
+    if (recovers === 'history') {
+      await button('newest.opml · 待确认').waitFor();
+      assert.deepEqual(await page.getByRole('button', { name: /\.opml ·/ }).allTextContents(),
+        rows.slice(0, 20).map(row => `${row.fileName} · ${row.status === 'completed' ? '已完成' : '待确认'}`));
+      await page.getByText(/稍后再试/).waitFor();
+      await page.getByText(/历史暂不可用/).waitFor({ state: 'hidden' });
+      assert.equal(feeds.length, before, 'recovering history does not repeat the peer refresh');
+    } else {
+      await page.getByText(/已新增 1 个订阅，订阅列表已刷新/).waitFor();
+      await page.getByText(/历史暂不可用/).waitFor();
+      await page.getByText(/稍后再试/).waitFor({ state: 'hidden' });
+      assert.deepEqual(feeds.slice(before), [['peer', 'outside']]);
+    }
+    assert.ok(await detail.isVisible(), 'the displaced job stays selected');
+  });
+}
+
+regression('OPML background catalogue refresh preserves subscription form validation', async t => {
+  const a = opmlRow('background', 'running');
+  const { page, button, tab, feeds } = await concurrentImports(t, [a]);
+  await tab('订阅').click();
+  await button('添加订阅').click();
+  const validation = page.getByText('请输入订阅地址', { exact: true });
+  await validation.waitFor();
+  const before = feeds.length;
+  a.status = 'completed';
+  await page.getByRole('checkbox', { name: '选择 background', exact: true }).waitFor();
+  assert.deepEqual(feeds.slice(before), [['background']]);
+  assert.ok(await validation.isVisible(), 'the import must not clear the unrelated form error');
+});
+
 regression('OPML retries the displaced selected detail while history is unavailable', async t => {
   const a = opmlRow('outside', 'running'), rows = [opmlRow('other', 'running'), ...previews(18), a];
   const { page, button, feeds, reads, unavailable } = await concurrentImports(t, rows, { failures: ['outside', 'history'] });

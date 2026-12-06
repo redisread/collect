@@ -79,8 +79,12 @@ export function createOpmlController(onExpired: () => void, onImported?: (ids: s
         jobs.update(rows => rows.map(row => row.id === job.id ? job : row));
         observe(job, job.imported);
       }
+      const selected = current();
+      const refreshingSelected = selected && pending.has(selected.id);
       const refreshed = await reconcile();
-      if (job && !signal.aborted) guidance.set(report(job, previous?.id === job.id && previous.status !== "completed", refreshed));
+      if (signal.aborted) return;
+      if (job) guidance.set(report(job, previous?.id === job.id && previous.status !== "completed", refreshed));
+      else if (selected && refreshingSelected && refreshed !== undefined) guidance.set(report(selected, false, refreshed));
     } catch (cause) {
       if (lifetime.signal.aborted) return;
       if (expired(cause) && !signal.aborted) { stop(); onExpired(); }
@@ -98,7 +102,10 @@ export function createOpmlController(onExpired: () => void, onImported?: (ids: s
         const job = await opmlRequest<ImportJob>("/jobs/" + encodeURIComponent(id), { signal });
         if (signal.aborted) return null;
         if (id === selectedId) detail = job;
-        else observe(job, job.imported);
+        else {
+          jobs.update(rows => rows.map(row => row.id === job.id ? job : row));
+          observe(job, job.imported);
+        }
       } catch (cause) {
         if (signal.aborted || expired(cause)) throw cause;
         if (cause instanceof OpmlRequestError && cause.status === 404) {
@@ -127,7 +134,7 @@ export function createOpmlController(onExpired: () => void, onImported?: (ids: s
     }
   }
 
-  function history() {
+  function history(retryIds: string[] = []) {
     return perform(async signal => {
       const recent = await loadHistory(signal);
       if (signal.aborted) return null;
@@ -140,7 +147,7 @@ export function createOpmlController(onExpired: () => void, onImported?: (ids: s
       if (selected && selected.status !== "running" && !active.has(selectedId) && (!summary || summary.status === selected.status)) {
         if (selected.status === "completed") observe(selected, selected.imported);
       } else if (selectedId) ids.push(selectedId);
-      return readIds(ids, signal);
+      return readIds([...new Set([...retryIds, ...ids])], signal);
     });
   }
 
@@ -149,8 +156,8 @@ export function createOpmlController(onExpired: () => void, onImported?: (ids: s
     actionError = ""; error.set(""); failedRefresh.set(new Set());
     const ids = [...failedReads.keys()];
     failedReads.clear();
-    if (ids.length) return perform(signal => readIds(ids, signal)); // Independent of the history endpoint.
-    if (visible) return history();
+    if (visible && (historyError || !ids.length)) return history(ids);
+    if (ids.length) return perform(signal => readIds(ids, signal));
     return perform(signal => readIds([...active.keys()], signal));
   }
 

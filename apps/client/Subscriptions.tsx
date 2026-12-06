@@ -146,9 +146,17 @@ export function Subscriptions(props: { catalog?: SubscriptionCatalog; operations
     await initialLoad;
     if (!alive) return false;
     if (jobIds.every(id => refreshedImports.has(id))) return true;
-    const refreshed = await run(reload, false);
-    if (refreshed) for (const id of jobIds) refreshedImports.add(id);
-    return refreshed;
+    if (busy()) return false;
+    busy.set(true);
+    try {
+      await reload();
+      if (!alive) return false;
+      for (const id of jobIds) refreshedImports.add(id);
+      return true;
+    } catch (cause) {
+      if (alive && cause instanceof RequestError && cause.status === 401) props.onExpired();
+      return false;
+    } finally { busy.set(false); }
   }
   const imports = props.operations ? undefined : createOpmlController(props.onExpired, refreshAfterImport);
   return <View style={{ flex: 1, width: "100%", maxWidth: 760, alignSelf: "center", gap: 8 }}>
@@ -160,7 +168,7 @@ export function Subscriptions(props: { catalog?: SubscriptionCatalog; operations
       items={props.operations ? [{value:"feeds",title:"订阅"},{value:"folders",title:"文件夹"}] :
         [{value:"feeds",title:"订阅"},{value:"folders",title:"文件夹"},{value:"smart",title:"智能分组"},{value:"opml",title:"OPML"}]} />
     <If when={busy()}><Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>正在处理…</Text></If>
-    <If when={!!error() || !!imports?.refreshFailed()}><Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>{error() || "订阅列表尚未刷新，请重试。"}</Text><Action label="刷新管理列表" onPress={() => { if (!imports?.retryRefresh()) void run(reload, false); }} /></If>
+    <If when={!!error() || !!imports?.refreshFailed()}><Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>{[error(), imports?.refreshFailed() ? "订阅列表尚未刷新，请重试。" : ""].filter(Boolean).join("\n")}</Text><Action label="刷新管理列表" onPress={() => { if (!imports?.retryRefresh()) void run(reload, false); }} /></If>
     <If when={props.tab !== "opml" && !!imports?.error()}><Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>{imports?.error()}</Text><Action label="重新读取导入任务" onPress={() => imports?.retry()} /></If>
     <Scroll style={{ flex: 1 }}><View style={{ gap: 16, paddingBottom: 16 }}>
       <If when={props.tab === "feeds"}>
