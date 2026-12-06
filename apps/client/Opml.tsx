@@ -6,7 +6,14 @@ import { Action } from "./Action";
 
 const labels = { preview: "待确认", running: "导入中", completed: "已完成", ready: "可新增", pending: "待处理", processing: "抓取中", imported: "已新增", skipped: "跳过", failed: "失败" };
 
-export function Opml(props: { onImported?: (jobIds: string[]) => Promise<boolean>; onExpired: () => void }) {
+type RefreshImports = (jobIds: string[]) => Promise<boolean>;
+// Each mounted subscriptions catalogue owns its watches, including across OPML tab changes.
+const catalogueWatches = new WeakMap<RefreshImports, { running: Set<string>; pending: Set<string> }>();
+
+export function Opml(props: { onImported?: RefreshImports; onExpired: () => void }) {
+  const owner = props.onImported;
+  const watch = (owner && catalogueWatches.get(owner)) ?? { running: new Set<string>(), pending: new Set<string>() };
+  if (owner) catalogueWatches.set(owner, watch);
   const jobs = signal<ImportSummary[]>([]);
   const current = signal<ImportJob | null>(null);
   const error = signal("");
@@ -22,15 +29,25 @@ export function Opml(props: { onImported?: (jobIds: string[]) => Promise<boolean
     return opmlRequest<ImportJob>("/jobs/" + encodeURIComponent(id), { signal: lifetime.signal });
   }
 
-  function reconcileImports(recent: ImportSummary[], detail?: ImportJob) {
-    if (!props.onImported) return;
-    // History has no item counts. Only the selected detail can rule out zero additions.
-    const ids = recent.filter(row => row.status === "completed" && row.id !== detail?.id).map(row => row.id);
-    if (detail?.status === "completed" && detail.imported > 0) ids.push(detail.id);
-    if (ids.length) return props.onImported(ids);
+  function observe(row: ImportSummary, imported?: number) {
+    if (row.status === "running") watch.running.add(row.id);
+    else watch.running.delete(row.id);
+    if (owner && row.status === "completed") {
+      // Summaries have no counts; a detail can rule out a catalogue change.
+      if (imported === 0) watch.pending.delete(row.id);
+      else watch.pending.add(row.id);
+    }
   }
 
-  async function perform(action: () => Promise<ImportJob | null>, includeHistory = false) {
+  async function reconcileImports() {
+    if (!owner || !watch.pending.size) return;
+    const ids = [...watch.pending];
+    const refreshed = await owner(ids);
+    if (refreshed) for (const id of ids) watch.pending.delete(id);
+    return refreshed;
+  }
+
+  async function perform(action: () => Promise<ImportJob | null>) {
     if (busy() || lifetime.signal.aborted) return;
     clearTimeout(timer);
     busy.set(true); error.set("");
@@ -41,7 +58,8 @@ export function Opml(props: { onImported?: (jobIds: string[]) => Promise<boolean
       const justCompleted = previous?.id === job.id && previous.status !== "completed";
       guidance.set(""); current.set(job); retry = () => show(job.id);
       jobs.update(rows => [job, ...rows.filter(row => row.id !== job.id)].slice(0, 20));
-      const refreshed = await reconcileImports(includeHistory ? jobs() : [], job);
+      observe(job, job.imported);
+      const refreshed = await reconcileImports();
       if (lifetime.signal.aborted) return;
       if (job.status === "completed") {
         if (!job.imported) {
@@ -66,7 +84,7 @@ export function Opml(props: { onImported?: (jobIds: string[]) => Promise<boolean
         busy.set(false);
         const job = current();
         if (!error()) {
-          if (jobs().some(row => row.status === "running" && row.id !== job?.id)) {
+          if ([...watch.running].some(id => id !== job?.id)) {
             timer = setTimeout(() => history(true), 1800);
           } else if (job?.status === "running") timer = setTimeout(() => show(job.id), 1800);
         }
@@ -81,28 +99,47 @@ export function Opml(props: { onImported?: (jobIds: string[]) => Promise<boolean
     void perform(() => readJob(id));
   }
 
+  async function readDisplacedJobs(recent: ImportSummary[], selectedId?: string) {
+    // The selected detail has its own read. Only fetch other watches missing from the latest 20.
+    for (const id of watch.running) {
+      if (id === selectedId || recent.some(row => row.id === id)) continue;
+      try {
+        const job = await readJob(id);
+        if (lifetime.signal.aborted) return;
+        observe(job, job.imported);
+      } catch (cause) {
+        if (lifetime.signal.aborted) return;
+        if (!(cause instanceof OpmlRequestError && cause.status === 404)) throw cause;
+        watch.running.delete(id);
+      }
+    }
+  }
+
   function history(keepSelection = false) {
     return perform(async () => {
       retry = () => history(keepSelection);
       const recent = await opmlRequest<ImportSummary[]>("/jobs", { signal: lifetime.signal });
       if (lifetime.signal.aborted) return null;
       jobs.set(recent);
+      for (const row of recent) observe(row);
       const selected = keepSelection ? current() : null;
-      const summary = recent.find(row => row.id === selected?.id);
-      if (selected && selected.status !== "running" && (!summary || summary.status === selected.status)) {
-        await reconcileImports(recent, selected);
-        retry = () => show(selected.id);
-        return null;
-      }
       const id = selected?.id ?? recent[0]?.id;
-      if (!id) return null;
-      try { return await readJob(id); }
-      catch (cause) {
-        // A failed detail read does not invalidate the completions already returned by history.
-        if (!lifetime.signal.aborted && !(cause instanceof OpmlRequestError && cause.status === 401)) await reconcileImports(recent);
+      const summary = recent.find(row => row.id === id);
+      try {
+        await readDisplacedJobs(recent, id);
+        if (lifetime.signal.aborted) return null;
+        if (selected && selected.status !== "running" && (!summary || summary.status === selected.status)) {
+          observe(selected, selected.imported);
+          retry = () => show(selected.id);
+        } else if (id) return await readJob(id);
+      } catch (cause) {
+        // One failed detail read does not invalidate completions already observed in this batch.
+        if (!lifetime.signal.aborted && !(cause instanceof OpmlRequestError && cause.status === 401)) await reconcileImports();
         throw cause;
       }
-    }, true);
+      await reconcileImports();
+      return null;
+    });
   }
 
   function preview() {
