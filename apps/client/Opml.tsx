@@ -6,10 +6,11 @@ import { Action } from "./Action";
 
 const labels = { preview: "待确认", running: "导入中", completed: "已完成", ready: "可新增", pending: "待处理", processing: "抓取中", imported: "已新增", skipped: "跳过", failed: "失败" };
 
-export function Opml(props: { onImported?: () => void; onExpired: () => void }) {
+export function Opml(props: { onImported?: () => Promise<boolean>; onExpired: () => void }) {
   const jobs = signal<ImportSummary[]>([]);
   const current = signal<ImportJob | null>(null);
   const error = signal("");
+  const guidance = signal("");
   const busy = signal(false);
   const details = signal(false);
   let retryId = "";
@@ -26,9 +27,23 @@ export function Opml(props: { onImported?: () => void; onExpired: () => void }) 
     try {
       const job = await action();
       if (ticket !== generation || !job) return;
-      current.set(job); retryId = job.id;
+      const previous = current();
+      const justCompleted = previous?.id === job.id && previous.status !== "completed";
+      guidance.set(""); current.set(job); retryId = job.id;
       jobs.update(rows => [job, ...rows.filter(row => row.id !== job.id)].slice(0, 20));
-      if (job.status === "completed") props.onImported?.();
+      if (job.status === "completed") {
+        if (!job.imported) {
+          guidance.set("此任务没有新增订阅。请查看条目明细，了解跳过或失败的原因。");
+        } else if (justCompleted && props.onImported) {
+          const refreshed = await props.onImported();
+          if (ticket === generation) guidance.set(refreshed
+            ? `已新增 ${job.imported} 个订阅，订阅列表已刷新。可前往「订阅」查看。`
+            : `已新增 ${job.imported} 个订阅，但订阅列表尚未刷新。请返回阅读器刷新后查看。`);
+        } else {
+          const result = justCompleted ? `已新增 ${job.imported} 个订阅。` : `此任务曾新增 ${job.imported} 个订阅。`;
+          guidance.set(result + (props.onImported ? "可前往「订阅」查看当前列表。" : "请返回阅读器查看当前订阅，必要时刷新列表。"));
+        }
+      }
     } catch (cause) {
       if (ticket === generation && cause instanceof OpmlRequestError && cause.status === 401) props.onExpired();
       else if (ticket === generation) error.set(cause instanceof Error ? cause.message : "导入任务读取失败");
@@ -80,6 +95,7 @@ export function Opml(props: { onImported?: () => void; onExpired: () => void }) 
     <If when={!!current()}>
       <Text style={{ color: foreground(), fontWeight: "bold" }}>{current()?.fileName} · {current() ? labels[current()!.status] : ""}</Text>
       <Text style={{ color: foreground() }}>共 {current()?.total} 项，可新增 {current()?.ready}，已新增 {current()?.imported}，跳过 {current()?.skipped}，失败 {current()?.failed}</Text>
+      <If when={!!guidance()}><Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>{guidance()}</Text></If>
       <If when={current()?.status === "preview" && !!current()?.ready}><Action label="确认导入" onPress={() => perform(() => opmlRequest("/jobs/" + encodeURIComponent(current()!.id) + "/confirm", { method: "POST" }))} /></If>
       <Collapsible open={details()} content={<If when={details()}><View style={{ gap: 8 }}>
         <Each of={current()?.items ?? []}>{item => <Text style={{ color: foreground() }}>{item().title || item().feedUrl} · {labels[item().status]} {item().message ?? ""}</Text>}</Each>

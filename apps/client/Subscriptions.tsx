@@ -1,5 +1,5 @@
 import { accent, divider, foreground, inputColors, keyboardFocusRing, muted, paper, selection } from "./appearance";
-import { AlertDialog, type AlertDialogOptions, Checkbox, Input, Radio, RadioGroup, Switch } from "nsh/base";
+import { AlertDialog, type AlertDialogOptions, Button, Checkbox, Collapsible, Input, Radio, RadioGroup, Switch } from "nsh/base";
 import { cleanup, Scroll, signal, Text, View } from "nsh";
 import { Action } from "./Action";
 import { Choice, SectionTabs } from "./Choice";
@@ -13,8 +13,43 @@ function Field(props: { label: string; value: string; onChange: (value: string) 
     onChange={({ value }) => props.onChange(value)} style={{ height: 44, padding: 8, ...inputColors() }} />;
 }
 
+type CatalogFeed = Feed & { unreadCount?: number | null };
+type Browse = (type: "feed" | "folder", id: string | null) => void;
+
+function FolderDisclosure(props: { id: string | null; name: string; feeds: CatalogFeed[]; onBrowse: Browse }) {
+  const open = signal(false);
+  const count = () => props.feeds.reduce<number | null>((sum, feed) =>
+    sum !== null && typeof feed.unreadCount === "number" ? sum + feed.unreadCount : null, 0);
+  return <Collapsible open={open()} content={<If when={open()}><View style={{ paddingStart: 16 }}>
+    <Each of={props.feeds} key={feed => feed.id}>{feed =>
+      <Button accessibilityLabel={"阅读 " + feed().title} accessibilityDescription={feed().unreadCount == null ? undefined : `${feed().unreadCount} 篇未读`}
+        onPress={() => props.onBrowse("feed", feed().id)} focusVisibleStyle={keyboardFocusRing()}
+        style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8 }}>
+        <Text style={{ flex: 1, color: foreground() }}>{feed().title}</Text>
+        <If when={feed().unreadCount != null}><Text style={{ color: muted() }}>{feed().unreadCount}</Text></If>
+      </Button>
+    }</Each>
+    <If when={!props.feeds.length}><Text style={{ color: muted() }}>暂无订阅</Text></If>
+  </View></If>}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      <Button accessibilityLabel={props.id === null ? "阅读未分类" : "阅读 " + props.name}
+        accessibilityDescription={count() === null ? undefined : `${count()} 篇未读`}
+        onPress={() => props.onBrowse("folder", props.id)} focusVisibleStyle={keyboardFocusRing()}
+        style={{ flex: 1, minWidth: 0, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8 }}>
+        <Text style={{ flex: 1, fontWeight: "600", color: foreground() }}>{props.name}</Text>
+        <If when={count() !== null}><Text style={{ color: muted() }}>{count()}</Text></If>
+      </Button>
+      <Button accessibilityLabel={(open() ? "收起" : "展开") + props.name + "的订阅"} expanded={open()}
+        onPress={() => open.set(!open())} focusVisibleStyle={keyboardFocusRing()}
+        style={{ width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}>
+        <Text style={{ color: muted() }}>{open() ? "⌄" : "›"}</Text>
+      </Button>
+    </View>
+  </Collapsible>;
+}
+
 export type SubscriptionOperations = {
-  feeds: () => Promise<Feed[]>;
+  feeds: () => Promise<CatalogFeed[]>;
   folders: () => Promise<Folder[]>;
   addFeed: (url: string, folderId: string | null) => Promise<unknown>;
   updateFeed: (id: string, changes: { title?: string; autoExtract?: boolean }) => Promise<unknown>;
@@ -25,10 +60,10 @@ export type SubscriptionOperations = {
   removeFolder: (id: string) => Promise<unknown>;
   orderFolders: (ids: string[]) => Promise<unknown>;
 };
-export function Subscriptions(props: { operations?: SubscriptionOperations; onBrowse?: (type: "feed" | "folder", id: string | null) => void; onMarkRead?: (type: "feed" | "folder", id: string) => Promise<unknown>; tab: ManageTab; onTab: (tab: ManageTab) => void; onBack: () => void; onExpired: () => void }) {
+export function Subscriptions(props: { operations?: SubscriptionOperations; onBrowse?: Browse; onMarkRead?: (type: "feed" | "folder", id: string) => Promise<unknown>; tab: ManageTab; onTab: (tab: ManageTab) => void; onBack: () => void; onExpired: () => void }) {
   const service = props.operations ?? api;
   const search = signal("");
-  const feeds = signal<Feed[]>([]);
+  const feeds = signal<CatalogFeed[]>([]);
   const folders = signal<Folder[]>([]);
   const selected = signal<string[]>([]);
   const target = signal<string | null>(null);
@@ -48,12 +83,12 @@ export function Subscriptions(props: { operations?: SubscriptionOperations; onBr
     if (!groups.some(folder => folder.id === target())) target.set(null);
   }
   async function run(action: () => Promise<unknown>, mutation = true, confirmation?: AlertDialogOptions) {
-    if (busy()) return;
+    if (busy()) return false;
     busy.set(true); error.set("");
     try {
       if (confirmation) {
         const result = await AlertDialog.show(confirmation);
-        if (!alive || result.action !== "remove") return;
+        if (!alive || result.action !== "remove") return false;
       }
       await action();
       if (mutation) {
@@ -62,11 +97,14 @@ export function Subscriptions(props: { operations?: SubscriptionOperations; onBr
         catch (cause) {
           if (cause instanceof RequestError && cause.status === 401) throw cause;
           error.set("操作已保存，重新加载订阅失败，请刷新");
+          return false;
         }
       }
+      return true;
     } catch (cause) {
       if (cause instanceof RequestError && cause.status === 401) props.onExpired();
       else error.set(cause instanceof Error ? cause.message : "操作失败，请重试");
+      return false;
     }
     finally { busy.set(false); }
   }
@@ -170,11 +208,12 @@ export function Subscriptions(props: { operations?: SubscriptionOperations; onBr
           <Field label="新文件夹名称" value={name()} onChange={v => name.set(v)} />
           <Action primary label="创建文件夹" onPress={() => run(() => service.addFolder(name().trim()))} />
         </If>
-        <If when={!!props.onBrowse}><Action label="阅读未分类" onPress={()=>props.onBrowse?.("folder",null)} /></If>
+        <If when={!!props.onBrowse}><FolderDisclosure id={null} name="未分类" feeds={feeds().filter(feed => feed.folderId == null)} onBrowse={props.onBrowse!} /></If>
         <Each of={folders()} key={folder => folder.id}>{folder => <View style={{ gap: 5 }}>
-          <If when={!!props.onBrowse}><Action label={"阅读 " + folder().name} onPress={()=>props.onBrowse?.("folder",folder().id)} />
-            <Action label={"全部标为已读 " + folder().name} onPress={()=>run(()=>props.onMarkRead!("folder",folder().id), false)} /></If>
-          <Text style={{ color: foreground() }}>{folder().name}</Text>
+          <If when={!!props.onBrowse} else={<Text style={{ color: foreground() }}>{folder().name}</Text>}>
+            <FolderDisclosure id={folder().id} name={folder().name} feeds={feeds().filter(feed => feed.folderId === folder().id)} onBrowse={props.onBrowse!} />
+            <If when={!!props.onMarkRead}><Action label={"全部标为已读 " + folder().name} onPress={()=>run(()=>props.onMarkRead!("folder",folder().id), false)} /></If>
+          </If>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
             <Action toolbar label={"重命名 " + folder().name} onPress={() => edit(folder().id, folder().name)} />
             <Action toolbar label={"上移 " + folder().name} onPress={() => reorder(folder().id, -1)} />

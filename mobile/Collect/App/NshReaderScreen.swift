@@ -32,8 +32,7 @@ struct NshReaderScreen: View {
         ReaderSurface(
           store: store, owner: owner, files: files, revision: store.catalogRevision,
           status: store.status, imageRevision: BackgroundDownloads.shared.revision,
-          toolsRevision: toolsRevision, articleLink: $articleLink, failure: $failure,
-          present: { destination = $0 })
+          toolsRevision: toolsRevision, articleLink: $articleLink, failure: $failure)
       }
     }
     .fileImporter(isPresented: $picker.importing, allowedContentTypes: [.xml, .data], allowsMultipleSelection: false) { result in
@@ -77,7 +76,6 @@ private struct ReaderSurface: UIViewRepresentable {
 
   @Binding var articleLink: URL?
   @Binding var failure: String?
-  let present: (ReaderDestination) -> Void
 
   func row(_ article: ArticleDTO) -> [String: Any] {
     [
