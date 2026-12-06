@@ -1,6 +1,6 @@
 import { accent, divider, foreground, inputColors, keyboardFocusRing, muted, paper, selection } from "./appearance";
 import { AlertDialog, type AlertDialogOptions, Button, Checkbox, Collapsible, Input, Radio, RadioGroup, Switch } from "nsh/base";
-import { cleanup, Scroll, signal, Text, View } from "nsh";
+import { cleanup, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { Action } from "./Action";
 import { Choice, SectionTabs } from "./Choice";
 import { api, RequestError, type Feed, type Folder } from "./api";
@@ -129,13 +129,13 @@ export function Subscriptions(props: { operations?: SubscriptionOperations; onBr
   }
   const initialLoad = run(reload, false);
   const refreshedImports = new Set<string>();
-  async function refreshAfterImport(jobId: string) {
-    // The catalogue outlives the OPML tab. Only a successful refresh accounts for this job.
+  async function refreshAfterImport(jobIds: string[]) {
+    // The catalogue outlives the OPML tab. One successful snapshot covers the whole observed batch.
     await initialLoad;
     if (!alive) return false;
-    if (refreshedImports.has(jobId)) return true;
+    if (jobIds.every(id => refreshedImports.has(id))) return true;
     const refreshed = await run(reload, false);
-    if (refreshed) refreshedImports.add(jobId);
+    if (refreshed) for (const id of jobIds) refreshedImports.add(id);
     return refreshed;
   }
   return <View style={{ flex: 1, width: "100%", maxWidth: 760, alignSelf: "center", gap: 8 }}>

@@ -76,6 +76,58 @@ regression('reopening OPML refreshes a catalogue whose import completed on the s
   assert.equal(reads, before + 1, 'revisiting an already reconciled job does not refresh again');
 });
 
+regression('OPML reconciles older completed jobs together without replacing a newer preview', async t => {
+  const { page, button } = await library(t);
+  const tab = name => page.getByRole('tab', { name, exact: true });
+  const feed = { id: 'imported-A', title: '任务 A 新增的订阅', feedUrl: 'https://example.test/rss', folderId: null };
+  const imported = page.getByRole('checkbox', { name: `选择 ${feed.title}`, exact: true });
+  let offTab = false, failReload = true, statusA = 'preview', reads = 0;
+  const details = [];
+  const summary = (id, status) => ({ id, fileName: `${id}.opml`, status }); // /jobs has no item counts.
+  const reply = (route, data) => route.fulfill({ json: { success: true, data } });
+  await page.route(`${origin}/api/feeds`, route => {
+    reads++;
+    if (offTab && failReload) return route.fulfill({ json: { success: false } });
+    return reply(route, offTab ? [feed] : []);
+  });
+  await page.route(`${origin}/api/opml/jobs`, route => reply(route, offTab
+    ? [summary('B', 'preview'), summary('A', 'completed'), summary('C', 'completed')]
+    : [summary('A', statusA), summary('C', 'running')]));
+  await page.route(`${origin}/api/opml/jobs/*`, route => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-1);
+    details.push(id);
+    return reply(route, { ...summary(id, id === 'A' ? statusA : 'preview'), ready: 1, total: 1, imported: 0, skipped: 0, failed: 0, items: [] });
+  });
+  await page.route(`${origin}/api/opml/jobs/A/confirm`, route => {
+    statusA = 'running';
+    return reply(route, { ...summary('A', statusA), total: 1, ready: 0, imported: 0, skipped: 0, failed: 0, items: [] });
+  });
+
+  await page.goto(`${origin}/#manage=feeds`);
+  await tab('OPML').click();
+  await button('确认导入').click();
+  await button('A.opml · 导入中').waitFor();
+  await tab('订阅').click();
+  offTab = true; statusA = 'completed'; // A and C completed; another tab created B.
+  const before = reads;
+  details.length = 0;
+  await tab('OPML').click();
+  await button('确认导入').waitFor();
+  await button('刷新管理列表').waitFor();
+  await tab('订阅').click();
+  assert.equal(await imported.count(), 0);
+  failReload = false;
+  await tab('OPML').click();
+  await button('确认导入').waitFor();
+  await tab('订阅').click();
+  await imported.waitFor();
+  await tab('OPML').click();
+  await button('确认导入').waitFor();
+  await tab('订阅').click();
+  assert.equal(reads, before + 2, 'one failed batch, one successful retry, no repeat on remount');
+  assert.deepEqual(details, ['B', 'B', 'B'], 'keep the newest preview selected without reading older job details');
+});
+
 function neverOpened(calls) {
   assert.deepEqual(calls.filter(call => !call.startsWith('GET ') || /^GET \/api\/articles\/(?!search$)/.test(call)), [],
     'Browsing the index must not fetch a detail (which marks it read) or write article state');

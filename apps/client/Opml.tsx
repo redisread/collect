@@ -6,7 +6,7 @@ import { Action } from "./Action";
 
 const labels = { preview: "待确认", running: "导入中", completed: "已完成", ready: "可新增", pending: "待处理", processing: "抓取中", imported: "已新增", skipped: "跳过", failed: "失败" };
 
-export function Opml(props: { onImported?: (jobId: string) => Promise<boolean>; onExpired: () => void }) {
+export function Opml(props: { onImported?: (jobIds: string[]) => Promise<boolean>; onExpired: () => void }) {
   const jobs = signal<ImportSummary[]>([]);
   const current = signal<ImportJob | null>(null);
   const error = signal("");
@@ -19,7 +19,15 @@ export function Opml(props: { onImported?: (jobId: string) => Promise<boolean>; 
   let alive = true;
   cleanup(() => { alive = false; generation++; clearTimeout(timer); });
 
-  async function perform(action: () => Promise<ImportJob | null>) {
+  function reconcileImports(recent: ImportSummary[], detail?: ImportJob) {
+    if (!props.onImported) return;
+    // History has no item counts. Only the selected detail can rule out zero additions.
+    const ids = recent.filter(row => row.status === "completed" && row.id !== detail?.id).map(row => row.id);
+    if (detail?.status === "completed" && detail.imported > 0) ids.push(detail.id);
+    if (ids.length) return props.onImported(ids);
+  }
+
+  async function perform(action: () => Promise<ImportJob | null>, includeHistory = false) {
     if (busy()) return;
     const ticket = ++generation;
     clearTimeout(timer);
@@ -31,16 +39,16 @@ export function Opml(props: { onImported?: (jobId: string) => Promise<boolean>; 
       const justCompleted = previous?.id === job.id && previous.status !== "completed";
       guidance.set(""); current.set(job); retryId = job.id;
       jobs.update(rows => [job, ...rows.filter(row => row.id !== job.id)].slice(0, 20));
+      const refreshed = await reconcileImports(includeHistory ? jobs() : [], job);
+      if (ticket !== generation) return;
       if (job.status === "completed") {
         if (!job.imported) {
           guidance.set("此任务没有新增订阅。请查看条目明细，了解跳过或失败的原因。");
         } else {
           const result = `${justCompleted ? "已新增" : "此任务曾新增"} ${job.imported} 个订阅`;
-          if (!props.onImported) {
+          if (refreshed === undefined) {
             guidance.set(result + "。请返回阅读器查看当前订阅，必要时刷新列表。");
           } else {
-            const refreshed = await props.onImported(job.id);
-            if (ticket !== generation) return;
             const next = !refreshed ? "，但订阅列表尚未刷新。请返回阅读器刷新后查看。"
               : justCompleted ? "，订阅列表已刷新。可前往「订阅」查看。" : "。可前往「订阅」查看当前列表。";
             guidance.set(result + next);
@@ -71,8 +79,14 @@ export function Opml(props: { onImported?: (jobId: string) => Promise<boolean>; 
       const recent = await opmlRequest<ImportSummary[]>("/jobs");
       if (!alive) return null;
       jobs.set(recent);
-      return recent[0] ? opmlRequest<ImportJob>("/jobs/" + encodeURIComponent(recent[0].id)) : null;
-    });
+      if (!recent.length) return null;
+      try { return await opmlRequest<ImportJob>("/jobs/" + encodeURIComponent(recent[0].id)); }
+      catch (cause) {
+        // A failed detail read does not invalidate the completions already returned by history.
+        if (alive && !(cause instanceof OpmlRequestError && cause.status === 401)) await reconcileImports(recent);
+        throw cause;
+      }
+    }, true);
   }
 
   function preview() {
