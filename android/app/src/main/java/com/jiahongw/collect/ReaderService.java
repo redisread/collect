@@ -72,13 +72,9 @@ final class ReaderService {
                 }
                 JSONArray progress = new JSONArray();
                 for (String id : library.pendingProgress()) {
-                    OfflineLibrary.Progress intent = library.progress(id);
-                    if (intent == null) continue;
                     try {
-                        JSONObject row = request("PUT", "/api/articles/" + Uri.encode(id) + "/progress?view=progress", token,
-                                new JSONObject().put("progress", intent.value)).getJSONObject("data");
-                        library.reconcileProgress(id, intent.revision, row);
-                        progress.put(row);
+                        JSONObject row = sendProgress(library, id, token);
+                        if (row != null) progress.put(row);
                     } catch (IOException unavailable) { break; }
                 }
                 return new JSONObject().put("rows", updates).put("progress", progress)
@@ -96,11 +92,9 @@ final class ReaderService {
             if (action.equals("article")) return library.overlay(fetchCached(library, "article", id, path, token));
             if (action.equals("progress")) {
                 int value = Math.max(0, Math.min(100, args.getInt("value")));
-                OfflineLibrary.Progress intent = library.enqueueProgress(id, value);
+                library.enqueueProgress(id, value);
                 try {
-                    JSONObject row = request("PUT", "/api/articles/" + Uri.encode(id) + "/progress?view=progress", token,
-                            new JSONObject().put("progress", value)).getJSONObject("data");
-                    library.reconcileProgress(id, intent.revision, row);
+                    JSONObject row = sendProgress(library, id, token);
                     return row.put("progressPending", !library.pendingProgress().isEmpty());
                 } catch (IOException unavailable) {
                     return new JSONObject().put("id", id).put("readingProgress", value).put("progressPending", true);
@@ -249,6 +243,15 @@ final class ReaderService {
             return row;
         }
         library.reconcile(id, row, true);
+        return row;
+    }
+
+    private JSONObject sendProgress(OfflineLibrary library, String id, String token) throws Exception {
+        OfflineLibrary.Progress intent = library.progress(id);
+        if (intent == null) return null;
+        JSONObject row = request("PUT", "/api/articles/" + Uri.encode(id) + "/progress?view=progress", token,
+                new JSONObject().put("progress", intent.value)).getJSONObject("data");
+        library.reconcileProgress(id, intent.revision, row);
         return row;
     }
 

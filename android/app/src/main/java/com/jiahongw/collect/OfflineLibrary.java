@@ -86,6 +86,10 @@ final class OfflineLibrary implements AutoCloseable {
     JSONObject overlay(JSONObject item) throws JSONException {
         JSONObject edit = favorite(item.getString("id"));
         if (edit != null) item.put("isStarred", edit.getBoolean("value"));
+        return overlayProgress(item);
+    }
+
+    private JSONObject overlayProgress(JSONObject item) throws JSONException {
         Progress progress = progress(item.getString("id"));
         if (progress != null) item.put("readingProgress", progress.value).put("progressPending", true);
         return item;
@@ -167,8 +171,7 @@ final class OfflineLibrary implements AutoCloseable {
             if (value != null) article.put("isStarred", value);
         }
         for (int i = 0; i < articles.length(); i++) {
-            JSONObject article = articles.getJSONObject(i); Progress progress = progress(article.getString("id"));
-            if (progress != null) article.put("readingProgress", progress.value).put("progressPending", true);
+            overlayProgress(articles.getJSONObject(i));
         }
         return page.put("pending", !edits.isEmpty()).put("progressPending", !pendingProgress().isEmpty());
     }
