@@ -1,4 +1,50 @@
+import NativeShell
 import SwiftUI
+
+struct SignInScreen: View {
+  @Environment(LibraryStore.self) private var store
+  @State private var failed = false
+
+  var body: some View {
+    if failed { AuthenticationView() }
+    else { SignInSurface(store: store, failed: $failed) }
+  }
+}
+
+private struct SignInSurface: UIViewRepresentable {
+  let store: LibraryStore
+  @Binding var failed: Bool
+
+  final class Coordinator { var submitting = false }
+  func makeCoordinator() -> Coordinator { Coordinator() }
+
+  func makeUIView(context: Context) -> NshAppView {
+    let view = NshAppView()
+    let coordinator = context.coordinator
+    view.onError = { _ in Task { @MainActor in failed = true } }
+    view.handle("sessionState") { _ in false }
+    view.handle("authenticate") { data in
+      guard store.session == nil, !coordinator.submitting,
+        let fields = data as? [String: String],
+        let email = fields["email"]?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty,
+        let password = fields["password"], !password.isEmpty,
+        let mode = fields["mode"], ["login", "register"].contains(mode)
+      else { throw APIError(status: 400, message: "请填写账号信息") }
+      let name = fields["name"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard mode == "login" || name?.isEmpty == false else { throw APIError(status: 400, message: "请填写名字") }
+      coordinator.submitting = true
+      defer { coordinator.submitting = false }
+      await store.authenticate(email: email, password: password, name: mode == "register" ? name : nil)
+      guard store.session != nil else { throw APIError(status: 400, message: store.error ?? "无法登录") }
+      return true
+    }
+    do { try loadReaderBundle(into: view) }
+    catch { Task { @MainActor in failed = true } }
+    return view
+  }
+
+  func updateUIView(_ view: NshAppView, context: Context) {}
+}
 
 struct AuthenticationView: View {
   @Environment(LibraryStore.self) private var store

@@ -65,7 +65,7 @@ struct CollectApp: App {
       Group {
         if let store {
           Group {
-            if let owner = store.session?.account.id { NshReaderScreen(owner: owner).id(owner) } else { AuthenticationView() }
+            if let owner = store.session?.account.id { NshReaderScreen(owner: owner).id(owner) } else { SignInScreen() }
           }
           .environment(store)
           .task {

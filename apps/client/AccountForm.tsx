@@ -1,4 +1,4 @@
-import { foreground, inputColors } from "./appearance";
+import { foreground, inputColors, muted } from "./appearance";
 import { cleanup, Scroll, signal, windowSize, Text, UrlScheme, View } from "nsh";
 import { Input } from "nsh/base";
 import { Action } from "./Action";
@@ -7,7 +7,7 @@ import { routeParams } from "./navigation";
 
 // The email grammar used by HTML email inputs, including single-label domains.
 const emailAddress = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
-const field = () => ({ height: 48, fontSize: 16, paddingHorizontal: 12, ...inputColors(), borderRadius: 8 });
+const field = () => ({ height: 48, fontSize: 16, paddingHorizontal: 12, ...inputColors() });
 
 export function AccountForm(props: { initialEmail: string; onSignedIn: (email: string) => void; clearSessionError: () => void }) {
   const registering = signal(routeParams().get("auth") === "register");
@@ -69,26 +69,34 @@ export function AccountForm(props: { initialEmail: string; onSignedIn: (email: s
     } finally { busy.set(false); }
   }
 
-  return <Scroll style={{ flex: 1 }}><View style={{ gap: 12, width: Math.min(380, windowSize().width - 48), alignSelf: "center", paddingTop: Math.min(80, windowSize().height * 0.08) }}>
-    <Text style={{ fontSize: 30, fontWeight: "bold", color: foreground() }}>{registering() ? "创建账号" : "登录 Collect"}</Text>
+  return <Scroll style={{ flex: 1 }}><View style={{ gap: 16, width: "100%", maxWidth: 380, paddingHorizontal: 8, paddingBottom: 16, alignSelf: "center", paddingTop: Math.min(80, windowSize().height * 0.08) }}>
+    <Text role="header" style={{ fontSize: 28, fontWeight: "bold", color: foreground() }}>{registering() ? "创建账号" : "登录 Collect"}</Text>
     <If when={registering()}>
-      <Text style={{ color: foreground() }}>用户名</Text>
-      <Input accessibilityLabel="用户名" value={name()} onChange={({ value }) => name.set(value)} autoComplete="name" style={field()} />
+      <View style={{ gap: 4 }}>
+        <Text style={{ fontSize: 14, color: muted() }}>用户名</Text>
+        <Input accessibilityLabel="用户名" value={name()} onChange={({ value }) => name.set(value)} autoComplete="name" style={field()} />
+      </View>
     </If>
-    <Text style={{ color: foreground() }}>邮箱</Text>
-    <Input accessibilityLabel="邮箱" value={email()} onChange={({ value }) => email.set(value)}
-      autoComplete="email" autoCapitalize="none" keyboardType="email-address" style={field()} />
-    <Text style={{ color: foreground() }}>密码</Text>
-    <Input accessibilityLabel="密码" masked value={password()} onChange={({ value }) => password.set(value)}
-      autoComplete={registering() ? "new-password" : "current-password"} onSubmit={() => { if (!registering()) void submit(); }} style={field()} />
+    <View style={{ gap: 4 }}>
+      <Text style={{ fontSize: 14, color: muted() }}>邮箱</Text>
+      <Input accessibilityLabel="邮箱" value={email()} onChange={({ value }) => email.set(value)}
+        autoComplete="email" autoCapitalize="none" keyboardType="email-address" style={field()} />
+    </View>
+    <View style={{ gap: 4 }}>
+      <Text style={{ fontSize: 14, color: muted() }}>密码</Text>
+      <Input accessibilityLabel="密码" masked value={password()} onChange={({ value }) => password.set(value)}
+        autoComplete={registering() ? "new-password" : "current-password"} onSubmit={() => { if (!registering()) void submit(); }} style={field()} />
+    </View>
     <If when={registering()}>
-      <Text style={{ color: foreground() }}>确认密码</Text>
-      <Input accessibilityLabel="确认密码" masked value={confirmation()} onChange={({ value }) => confirmation.set(value)}
-        autoComplete="new-password" onSubmit={submit} style={field()} />
+      <View style={{ gap: 4 }}>
+        <Text style={{ fontSize: 14, color: muted() }}>确认密码</Text>
+        <Input accessibilityLabel="确认密码" masked value={confirmation()} onChange={({ value }) => confirmation.set(value)}
+          autoComplete="new-password" onSubmit={submit} style={field()} />
+      </View>
     </If>
     <If when={!!error()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">{error()}</Text></If>
     <If when={busy()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">正在提交…</Text></If>
     <Action primary label={registering() ? "注册" : "登录"} onPress={submit} />
-    <Action label={registering() ? "去登录" : "创建新账号"} onPress={switchMode} />
+    <Action toolbar label={registering() ? "去登录" : "创建新账号"} onPress={switchMode} />
   </View></Scroll>;
 }

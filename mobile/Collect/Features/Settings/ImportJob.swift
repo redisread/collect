@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct ImportJob: Decodable, Sendable {
+struct ImportJob: Codable, Sendable {
   let id: String
   let status: String
   let total: Int

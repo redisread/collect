@@ -1,38 +1,49 @@
 import NativeShell
 import SwiftUI
 
-private enum ReaderDestination: Identifiable {
+@MainActor
+func loadReaderBundle(into view: NshAppView) throws {
+  guard let url = Bundle.main.url(forResource: "bundle", withExtension: "nshc", subdirectory: "ReaderBundle")
+  else { throw CocoaError(.fileNoSuchFile) }
+  try view.loadBundle(at: url)
+}
+
+private enum ReaderDestination: String, Identifiable {
   case library
-  case settings
-  var id: String {
-    switch self {
-    case .library: "library"
-    case .settings: "settings"
-    }
-  }
+  var id: Self { self }
 }
 
 struct NshReaderScreen: View {
   @Environment(LibraryStore.self) private var store
   let owner: String
+  @State private var files = ReaderFilePicker()
   @State private var destination: ReaderDestination?
   @State private var toolsRevision = 0
   @State private var articleLink: URL?
   @State private var failure: String?
 
   var body: some View {
-    Group {
+    @Bindable var picker = files
+    return Group {
       if let failure {
         ContentUnavailableView("无法打开阅读器", systemImage: "book.closed", description: Text(failure))
         Button("打开资料库") { destination = .library }
       } else {
         ReaderSurface(
-          store: store, owner: owner, revision: store.catalogRevision,
+          store: store, owner: owner, files: files, revision: store.catalogRevision,
           status: store.status, imageRevision: BackgroundDownloads.shared.revision,
-          toolsRevision: toolsRevision, articleLink: $articleLink, failure: $failure,
-          present: { destination = $0 })
+          toolsRevision: toolsRevision, articleLink: $articleLink, failure: $failure)
       }
     }
+    .fileImporter(isPresented: $picker.importing, allowedContentTypes: [.xml, .data], allowsMultipleSelection: false) { result in
+      files.finishImport(result.flatMap { urls in
+        guard let url = urls.first else { return .failure(CancellationError()) }
+        return .success(url)
+      })
+    } onCancellation: { files.cancel() }
+    .fileExporter(isPresented: $picker.exporting, document: files.document, contentTypes: [.xml],
+      defaultFilename: "Collect.opml", onCompletion: files.finishExport, onCancellation: files.cancel)
+    .onDisappear { files.cancel() }
     .onOpenURL { url in
       if url.scheme == "collect", url.host == "article" {
         destination = nil
@@ -42,7 +53,6 @@ struct NshReaderScreen: View {
     .sheet(item: $destination, onDismiss: { toolsRevision &+= 1 }) { item in
       switch item {
       case .library: LibraryView()
-      case .settings: NavigationStack { SettingsView() }
       }
     }
   }
@@ -51,6 +61,7 @@ struct NshReaderScreen: View {
 private struct ReaderSurface: UIViewRepresentable {
   let store: LibraryStore
   let owner: String
+  let files: ReaderFilePicker
   let revision: Int
   let status: String
   let imageRevision: Int
@@ -65,7 +76,6 @@ private struct ReaderSurface: UIViewRepresentable {
 
   @Binding var articleLink: URL?
   @Binding var failure: String?
-  let present: (ReaderDestination) -> Void
 
   func row(_ article: ArticleDTO) -> [String: Any] {
     [
@@ -79,10 +89,12 @@ private struct ReaderSurface: UIViewRepresentable {
   func catalog() -> [String: Any] {
     var snapshot: [String: Any] = [
       "articles": store.articles.map(row), "status": store.status,
-      "feeds": store.activeFeeds.map {
+      "folders": store.folders.map { ["id": $0.id, "name": $0.name] },
+      "feeds": store.subscriptionFeeds.map {
         [
-          "id": $0.id, "title": $0.title, "autoExtract": $0.autoExtract ?? false,
-          "folderId": $0.folderId as Any? ?? NSNull(),
+          "id": $0.id, "title": $0.title, "feedUrl": $0.feedUrl, "autoExtract": $0.autoExtract ?? false,
+          "unsubscribedAt": $0.unsubscribedAt as Any? ?? NSNull(),
+          "folderId": $0.folderId as Any? ?? NSNull(), "unreadCount": $0.unreadCount as Any? ?? NSNull(),
         ] as [String: Any]
       },
     ]
@@ -107,6 +119,7 @@ private struct ReaderSurface: UIViewRepresentable {
   func makeUIView(context: Context) -> NshAppView {
     let view = NshAppView()
     view.onError = { message in Task { @MainActor in failure = message } }
+    view.handle("sessionState") { _ in try checkAccount(); return true }
     view.handle("library") { _ in
       try checkAccount()
       return catalog()
@@ -130,11 +143,7 @@ private struct ReaderSurface: UIViewRepresentable {
     }
     view.handle("subscription") { data in try await services.subscription(data) }
     view.handle("annotation") { data in try await services.annotation(data) }
-    view.handle("showSettings") { _ in
-      try checkAccount()
-      present(.settings)
-      return true
-    }
+    view.handle("settings") { data in try await services.settings(data, files: files) }
     view.handle("translateArticle") { data in
       let id = try record(data).articleID
       let output = try await store.translateArticle(id)
@@ -214,13 +223,8 @@ private struct ReaderSurface: UIViewRepresentable {
       }
       return true
     }
-    do {
-      guard
-        let url = Bundle.main.url(
-          forResource: "bundle", withExtension: "nshc", subdirectory: "ReaderBundle")
-      else { throw CocoaError(.fileNoSuchFile) }
-      try view.loadBundle(at: url)
-    } catch { Task { @MainActor in failure = error.localizedDescription } }
+    do { try loadReaderBundle(into: view) }
+    catch { Task { @MainActor in failure = error.localizedDescription } }
     return view
   }
 

@@ -1,12 +1,30 @@
-import { foreground, inputColors } from "./appearance";
-import { colorScheme } from "nsh";
+import { accent, divider, foreground, inputColors, muted, paper } from "./appearance";
 import { keymap, cleanup, computed, effect, Scroll, signal, Text, View, type JSX } from "nsh";
-import { Input, TextView, type TextViewSelectionEvent } from "nsh/base";
+import { Input, TextView, Toolbar, type TextViewSelectionEvent } from "nsh/base";
 import type { translateInBrowser } from "../../frontend/src/lib/translate-browser";
 import { translateArticle, type Output } from "./translation";
 import { Action } from "./Action";
 import { api, data, type Annotation, type Article, type TextAnchor } from "./api";
 import { anchorOf, escapedHtml, selectionResolver, markedDocument } from "./marks";
+
+type ReadingMode = "original" | "both" | "translated";
+type TranslationSource = "full" | "summary";
+type ActiveTranslation = { source: TranslationSource; output: Output };
+type SourceTranslations = { content: string; languages: Map<string, Output> };
+export type TranslationView = {
+  outputs: Record<TranslationSource, SourceTranslations>;
+  active: ActiveTranslation | null;
+  mode: ReadingMode;
+};
+
+function translationsFor(content: string, saved?: SourceTranslations): SourceTranslations {
+  return saved?.content === content ? saved : { content, languages: new Map() };
+}
+
+// Web article detail includes the authenticated article owner; native/offline models need not.
+export function documentOwner(article: Article) {
+  return "userId" in article && typeof article.userId === "string" ? article.userId : undefined;
+}
 
 export interface DocumentServices {
   annotations: typeof api.annotations;
@@ -14,7 +32,7 @@ export interface DocumentServices {
   deleteAnnotation: typeof api.deleteAnnotation;
   translate: (articleId: string) => Promise<Output>;
 }
-export function ArticleDocument(props: { browserTranslate?: typeof translateInBrowser; services?: DocumentServices; initialTranslation?: Output; showTools?: boolean; hideTools?: boolean; article: Article; renderBody: (body: JSX.Element) => JSX.Element }) {
+export function ArticleDocument(props: { browserTranslate?: typeof translateInBrowser; services?: DocumentServices; initialTranslation?: Output; restoredView?: TranslationView; registerView?: (read: () => TranslationView | undefined) => void; showTools?: boolean; hideTools?: boolean; article: Article; renderBody: (body: JSX.Element) => JSX.Element }) {
   const items = signal<Annotation[]>([]);
   const selection = signal<TextAnchor | null>(null);
   const panel = signal(false);
@@ -24,17 +42,40 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
   const progress = signal("");
   const pausing = signal(false);
   const translating = signal(false);
-  const view = signal<"original" | "both" | "translated">("original");
-  function displayTranslation(value: Output) {
-    return { ...value, bilingualHtml: value.bilingualHtml.replaceAll('<span class="translation-text"', '<br><span class="translation-text"') };
+  const restored = props.restoredView;
+  const owner = documentOwner(props.article);
+  const extracted = signal("");
+  const fullHtml = () => extracted() || props.article.content || (props.article.contentText ? escapedHtml(props.article.contentText) : "");
+  const summaryHtml = () => props.article.summary ? escapedHtml(props.article.summary) : "";
+  // Bodyless detail cannot establish whether a previously extracted full source has changed.
+  const outputs = {
+    full: translationsFor(fullHtml() || restored?.outputs.full.content || "", restored?.outputs.full),
+    summary: translationsFor(summaryHtml(), restored?.outputs.summary),
+  };
+  function currentEntry(entry?: ActiveTranslation | null) {
+    if (!entry || (entry.source === "summary" && fullHtml())) return null;
+    return outputs[entry.source].languages.get(entry.output.targetLang) === entry.output ? entry : null;
   }
-  const translation = signal<Output | null>(null);
+  const active = signal<ActiveTranslation | null>(currentEntry(restored?.active));
+  const translation = () => active()?.output;
+  const view = signal<ReadingMode>(active() && restored ? restored.mode : "original");
+  function observeSource(source: TranslationSource, content: string) {
+    outputs[source] = translationsFor(content, outputs[source]);
+    if (active() && !currentEntry(active())) {
+      view.set("original");
+      active.set(null);
+    }
+  }
+  function useOutput(output: Output, source: TranslationSource) {
+    outputs[source].languages.set(output.targetLang, output);
+    active.set({ output, source });
+  }
+  props.registerView?.(() => outputs.full.languages.size || outputs.summary.languages.size ? { outputs, active: active(), mode: view() } : undefined);
   effect(() => {
     const cached = props.initialTranslation;
-    if (cached) translation.set(displayTranslation(cached));
+    if (cached) useOutput(cached, "full");
   });
-  const extracted = signal("");
-  const fallback = signal<{account: string; language: string} | null>(null);
+  const fallback = signal<{account: string; language: string; source: TranslationSource; content: string} | null>(null);
   const summaryAllowed = signal(false);
   let controller: AbortController | undefined;
   const message = signal("");
@@ -43,9 +84,10 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
   cleanup(() => { alive = false; controller?.abort(); });
   const annotations = props.services ?? api;
   const articleId = props.article.id;
-  const html = computed(() => extracted() || props.article.content || escapedHtml(props.article.contentText || props.article.summary || "暂无正文"));
+  const html = computed(() => fullHtml() || summaryHtml() || escapedHtml("暂无正文"));
   const source = () => view() === "original" ? "original" : (view() === "translated" ? "translated:" : "") + translation()!.targetLang;
-  const document = computed(() => TextView.parseHtml(view() === "both" ? translation()!.bilingualHtml : view() === "translated" ? translation()!.translatedHtml : html()));
+  const bilingual = computed(() => translation()?.bilingualHtml.replaceAll('<span class="translation-text"', '<br><span class="translation-text"') ?? "");
+  const document = computed(() => TextView.parseHtml(view() === "both" ? bilingual() : view() === "translated" ? translation()!.translatedHtml : html()));
   const plain = computed(() => TextView.plainText(document()));
   const resolveSelection = computed(() => selectionResolver(document(), plain()));
   const marked = computed(() => markedDocument(document(), plain(), items(), source()));
@@ -101,39 +143,49 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
   async function toggleTranslation(browser = false, summary = false) {
     if (translating() || compose()) return;
     resetSelection(); message.set("");
-    if (translation()) { switchView(view() === "original" ? "both" : "original"); return; }
+    if (translation() && (view() !== "original" || props.services)) { switchView(view() === "original" ? "both" : "original"); return; }
     translating.set(true);
     const request = new AbortController();
     controller = request;
     const current = () => alive && !request.signal.aborted;
-    try {
-      if (!props.article.content && !props.article.contentText && !extracted() && !summary && !browser && !props.services) {
+    const retry = browser ? fallback() : null;
+    const source: TranslationSource = retry?.source ?? (summary ? "summary" : "full");
+    const knownContent = source === "summary" ? summaryHtml() : fullHtml();
+    if (knownContent) observeSource(source, knownContent);
+    async function sourceHtml() {
+      if (knownContent) return knownContent;
+      if (source === "full") {
         try {
           const item = await api.extract(articleId);
-          if (!current()) return;
+          if (!current()) return "";
           if (!item.content) throw new Error("未提取到正文");
-          extracted.set(item.content); summaryAllowed.set(false);
+          extracted.set(item.content);
+          observeSource("full", item.content);
+          summaryAllowed.set(false);
+          return item.content;
         } catch (error) {
           if (current()) summaryAllowed.set(!!props.article.summary);
           throw error;
         }
       }
+      throw new Error("暂无摘要");
+    }
+    try {
       let result: Output | null;
-      const retry = fallback();
       if (props.services) { result = await props.services.translate(articleId); }
-      else if (browser && retry && props.browserTranslate) {
-        const value = await props.browserTranslate(html(), retry.language, request.signal);
+      else if (retry && retry.content === outputs[source].content && props.browserTranslate) {
+        const value = await props.browserTranslate(retry.content, retry.language, request.signal);
         if (!current()) return;
         result = value;
         await data("translations/history","POST",{articleId,targetLang:retry.language,sourceLang:value.detectedLang},false,retry.account);
       } else {
         fallback.set(null);
-        result = await translateArticle(articleId, html(), current, (done,total) => progress.set(done + "/" + total),
-          (account,language) => fallback.set({account,language}));
+        result = await translateArticle(articleId, sourceHtml, current, (done,total) => progress.set(done + "/" + total),
+          (account, language, content) => fallback.set({ account, language, content, source }), owner ? { owner, outputs: outputs[source].languages } : undefined);
       }
       if (!current() || !result) return;
       if (!result.bilingualHtml) throw new Error("没有可显示的译文");
-      translation.set(displayTranslation(result));
+      useOutput(result, source);
       fallback.set(null); summaryAllowed.set(false);
       if (!selection() && !compose()) view.set("both");
     } catch (error) { if (current()) message.set(error instanceof Error ? error.message : "翻译失败，请重试"); }
@@ -143,14 +195,14 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
   cleanup(keymap.bind("t", () => toggleTranslation()));
   cleanup(keymap.bind("v", () => switchView(view() === "original" ? "translated" : view() === "translated" ? "both" : "original")));
   function tools() { return <View style={{gap:6}}>
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-      <Action label={translating() ? "正在翻译 " + progress() : view() !== "original" ? "查看原文" : progress() && !translation() ? "继续翻译" : "双语阅读"} onPress={()=>toggleTranslation()} />
+    <Toolbar accessibilityLabel="阅读与标注" style={{ flexWrap: "wrap", gap: 6 }}>
+      <Action toolbar label={translating() ? "正在翻译 " + progress() : view() !== "original" ? "查看原文" : progress() && !translation() ? "继续翻译" : "双语阅读"} onPress={()=>toggleTranslation()} />
       <If when={translating() && !!progress()}><Action label={pausing() ? "正在保存已开始的段落…" : "暂停翻译"} onPress={() => { pausing.set(true); controller?.abort(); }} /></If>
       <If when={!!fallback() && !translating()}><Action label="通过浏览器重试" onPress={()=>toggleTranslation(true)} /></If>
       <If when={summaryAllowed() && !translating()}><Action label="仅翻译摘要" onPress={()=>toggleTranslation(false,true)} /></If>
       <If when={!!translation()}><Action label="只看译文" onPress={()=>switchView("translated")} /><Action label="双语对照" onPress={()=>switchView("both")} /></If>
-      <Action label={(panel() ? "收起标注" : "标注") + "（" + items().length + "）"} onPress={() => panel.set(!panel())} />
-    </View>
+      <Action toolbar expanded={panel()} label={(panel() ? "收起标注" : "标注") + "（" + items().length + "）"} onPress={() => panel.set(!panel())} />
+    </Toolbar>
     <If when={listError()}><Action label="重新加载标注" onPress={load} /></If>
     <If when={!!message()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">{message()}</Text></If>
     <If when={panel()}>
@@ -165,7 +217,10 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
     </If>
   </View>; }
   function body() {
-    return props.renderBody(<TextView styles={{root:{color:foreground()}}} document={marked()} selectable onSelectionChange={selected} />);
+    return props.renderBody(<TextView styles={{
+      root: { color: foreground(), fontSize: 17, lineHeight: 28 },
+      paragraph: { marginBottom: 12 }, link: { color: accent() }, blockquote: { color: muted() },
+    }} document={marked()} selectable onSelectionChange={selected} />);
   }
   return <View style={{ gap: 6, flex: 1 }}>
     <If when={props.showTools === undefined && !props.hideTools}>{tools()}</If>
@@ -174,7 +229,7 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
     </If>
 
     <If when={!!selection()}>
-      <View style={{ position: "absolute", bottom: 4, left: 4, right: 4, padding: 10, gap: 4, backgroundColor: colorScheme() === "dark" ? "#272d29" : "#ffffff", borderRadius: 8 }}>
+      <View style={{ position: "absolute", bottom: 4, left: 4, right: 4, padding: 10, gap: 4, backgroundColor: paper(), borderWidth: 1, borderColor: divider(), borderRadius: 8 }}>
       <Text style={{ color: foreground(), numberOfLines: 2 }}>选中：{selection()?.text}</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
         <If when={!compose()}><Action label="划线" onPress={() => save("highlight")} /><Action label="写批注" onPress={() => compose.set(true)} /></If>

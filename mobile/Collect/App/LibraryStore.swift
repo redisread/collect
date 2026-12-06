@@ -12,17 +12,28 @@ final class LibraryStore {
   var feeds: [FeedDTO] = []
   var folders: [FolderDTO] = []
   var activeFeeds: [FeedDTO] { feeds.filter { $0.unsubscribedAt == nil } }
+  // reloadLocal includes a key, even for zero, only when local metadata covers the feed.
+  private var unreadByFeed: [String: Int] = [:]
+  var subscriptionFeeds: [FeedDTO] {
+    activeFeeds.map { feed in
+      var result = feed
+      result.unreadCount = unreadByFeed[feed.id] ?? feed.unreadCount
+      result.metadataIncomplete = nil
+      return result
+    }
+  }
   private(set) var catalogRevision = 0
   @ObservationIgnored private var progressUpload: Task<Void, Never>?
   var status = ""
   var error: String?
   var conflicts: [String] = []
   var isSyncing = false
-  private var cacheTask: Task<Void, Never>?
+  private(set) var cacheTask: Task<Void, Never>?
   private var cacheRequested = false
   private var refreshTask: Task<Void, Never>?
   private var catalogGeneration = 0
   private var launchSession: String?
+  private var folderReadTask: Task<Void, Error>?
   private var uploadTask: Task<Void, Never>?
   private var uploadRequested = false
   var records: [String: CachedArticle] = [:]
@@ -67,6 +78,7 @@ final class LibraryStore {
       try SessionVault.clear()
       session = nil
       articles = []
+      unreadByFeed = [:]
       feeds = []
       folders = []
       records = [:]
@@ -85,17 +97,18 @@ final class LibraryStore {
     let changes = try pending(owner)
     records = Dictionary(uniqueKeysWithValues: stored.map { ($0.articleID, $0) })
     var values = try stored.map { try $0.decode() }
+    var counts: [String: Int] = [:]
     for index in values.indices {
       for change in changes where change.articleID == values[index].id {
         if let field = ArticleField(rawValue: change.field) {
           values[index].set(field, value: change.value)
         }
       }
+      if values[index].isRead != true { counts[values[index].feedId, default: 0] += 1 }
     }
     articleSortOrder = "desc"
-    if let catalog = try context.fetch(
-      FetchDescriptor<CachedCatalog>(predicate: #Predicate { $0.owner == owner })
-    ).first {
+    let cachedCatalog = try catalog(owner)
+    if let catalog = cachedCatalog {
       conflicts = catalog.notices
       feeds = try JSONDecoder().decode([FeedDTO].self, from: catalog.feeds)
       folders = try JSONDecoder().decode([FolderDTO].self, from: catalog.folders)
@@ -105,7 +118,18 @@ final class LibraryStore {
         language = preferences.translationTargetLanguage
         articleSortOrder = preferences.articleSortOrder == "asc" ? "asc" : "desc"
       }
+    } else {
+      feeds = []
+      folders = []
+      conflicts = []
     }
+    let needsAccountBaseline = cachedCatalog?.syncCursor == nil
+    var knownCounts: [String: Int] = [:]
+    for feed in feeds {
+      let incomplete = feed.metadataIncomplete ?? needsAccountBaseline
+      if !incomplete { knownCounts[feed.id] = counts[feed.id, default: 0] }
+    }
+    unreadByFeed = knownCounts
     articles = values.sorted { left, right in
       let leftDate = left.publicationDate
       let rightDate = right.publicationDate
@@ -123,7 +147,7 @@ final class LibraryStore {
     }
     let lastArticle = articles.first { $0.id == last?.articleID }
     let snapshot = WidgetSnapshot(
-      unread: articles.filter { $0.isRead != true }.count,
+      unread: counts.values.reduce(0, +),
       recent: articles.prefix(4).map { .init(id: $0.id, title: $0.title) },
       continueReading: lastArticle.map { .init(id: $0.id, title: $0.title) }, updatedAt: .now)
     try snapshot.write()
@@ -243,6 +267,8 @@ final class LibraryStore {
 
   /// Upload local edits without fetching the library. Concurrent callers share the same task.
   func uploadPending() async {
+    // A pending read created during a bulk read needs the receipt's version before replay.
+    while let folderReadTask { _ = await folderReadTask.result }
     uploadRequested = true
     if let uploadTask {
       await uploadTask.value
@@ -321,7 +347,7 @@ final class LibraryStore {
       }
       if unchanged, !rebuilding {
         status = "已是最新"
-        cacheArticles(saved)
+        try await prepareAfterSync(saved)
         return
       }
       let catalog = try existingCatalog ?? makeCatalog(owner)
@@ -334,8 +360,11 @@ final class LibraryStore {
           retainedIDs.insert(article.id)
         }
         for feed in page.feeds {
-          newFeeds.removeAll { $0.id == feed.id }
-          newFeeds.append(feed)
+          if let index = newFeeds.firstIndex(where: { $0.id == feed.id }) {
+            newFeeds[index] = feed.preservingMetadataCoverage(from: newFeeds[index])
+          } else {
+            newFeeds.append(feed)
+          }
         }
         for folder in page.folders {
           newFolders.removeAll { $0.id == folder.id }
@@ -371,14 +400,17 @@ final class LibraryStore {
       catalog.syncCursor = cursor
       // Cursor and data commit together, so a failed/interrupted pull can be safely replayed.
       try context.save()
+      catalogGeneration += 1
       try reloadLocal()
       status = "同步完成 · \(count) 篇变化"
-      cacheArticles(saved)
+      try await prepareAfterSync(saved)
     } catch is CancellationError {
+      guard session?.token == saved.token else { return }
       context.rollback()
       try? reloadLocal()
       status = "同步已暂停"
     } catch {
+      guard session?.token == saved.token else { return }
       context.rollback()
       try? reloadLocal()
       self.error = error.localizedDescription
@@ -438,17 +470,65 @@ final class LibraryStore {
 
   func markFolderRead(_ folderID: String) async throws {
     guard let saved = session else { return }
-    // Flush local edits before the bulk mutation so old pending unread values cannot undo it.
-    await uploadPending()
+    // Flush earlier edits, including any queued during another folder's read.
+    repeat { await uploadPending() } while folderReadTask != nil
     guard session?.token == saved.token else { return }
     guard try pending(saved.account.id).isEmpty else {
       throw APIError(status: 0, message: "请先同步尚未保存的修改，再重试")
     }
-    let response: ArticlePage = try await api.request(
+    let task = Task { @MainActor in
+      defer { folderReadTask = nil }
+      try await applyFolderRead(folderID, saved: saved)
+    }
+    folderReadTask = task
+    try await task.value
+  }
+
+  private func applyFolderRead(_ folderID: String, saved: SavedSession) async throws {
+    guard session?.token == saved.token else { return }
+    let generation = catalogGeneration
+    let originalCounts = Dictionary(uniqueKeysWithValues: activeFeeds.compactMap { feed -> (String, Int)? in
+      guard unreadByFeed[feed.id] == nil, let count = feed.unreadCount else { return nil }
+      return (feed.id, count)
+    })
+    let response: FolderReadReceipt = try await api.request(
       "/api/folders/\(folderID)/mark-all-read", method: "POST", token: saved.token)
     guard session?.token == saved.token else { return }
-    for article in response.articles { try mergeArticle(article, owner: saved.account.id) }
+    guard response.folderId == folderID else { throw APIError(status: 0, message: "文件夹响应无效") }
+    let stableCatalog = generation == catalogGeneration
+    let pendingReads = try pending(saved.account.id).filter { $0.field == ArticleField.isRead.rawValue }
+    let pendingByID = Dictionary(uniqueKeysWithValues: pendingReads.map { ($0.articleID, $0) })
+    for article in response.articles {
+      // A delayed receipt may update surviving rows, but cannot resurrect a deletion.
+      guard stableCatalog || records[article.id] != nil else { continue }
+      try mergeArticle(article, owner: saved.account.id)
+      if let edit = pendingByID[article.id], response.changedArticleIds?.contains(article.id) == true,
+        article.isRead == true, article.readVersion > 0, article.readVersion - 1 == edit.version {
+        // This bulk read advanced the version under an edit queued since the preflight flush.
+        edit.version = article.readVersion
+      }
+    }
+    if response.next == nil, let catalog = try catalog(saved.account.id) {
+      var updated = feeds
+      let returnedFeeds = Set(response.articles.map(\.feedId))
+      for index in updated.indices where updated[index].unsubscribedAt == nil {
+        let feed = updated[index]
+        let covered = response.coveredFeedIds?.contains(feed.id)
+        // With a legacy receipt, local membership or returned rows can invalidate an old count only.
+        guard covered ?? (feed.folderId == folderID || returnedFeeds.contains(feed.id)) else { continue }
+        if stableCatalog, covered == true {
+          // The transaction identified this active feed, even if it had no article rows.
+          updated[index].unreadCount = 0
+          updated[index].metadataIncomplete = catalog.syncCursor == nil ? false : nil
+        } else if unreadByFeed[feed.id] == nil, let oldCount = originalCounts[feed.id], feed.unreadCount == oldCount {
+          // Membership may have changed during the request. The pre-mutation count has also expired.
+          updated[index].unreadCount = nil
+        }
+      }
+      if updated != feeds { catalog.feeds = try JSONEncoder().encode(updated) }
+    }
     try context.save()
+    catalogGeneration += 1
     try reloadLocal()
   }
 
@@ -613,8 +693,9 @@ final class LibraryStore {
   func applyFeed(_ feed: FeedDTO) throws {
     guard let owner = session?.account.id else { return }
     catalogGeneration += 1
+    let updated = feed.preservingMetadataCoverage(from: feeds.first { $0.id == feed.id })
     feeds.removeAll { $0.id == feed.id }
-    feeds.append(feed)
+    feeds.append(updated)
     feeds.sort { ($0.sortOrder ?? 0, $0.id) < ($1.sortOrder ?? 0, $1.id) }
     let value = try catalog(owner) ?? makeCatalog(owner)
     value.feeds = try JSONEncoder().encode(feeds)
@@ -662,8 +743,9 @@ final class LibraryStore {
     guard let owner = session?.account.id else { return }
     catalogGeneration += 1
     for feed in response.feeds {
+      let updated = feed.preservingMetadataCoverage(from: feeds.first { $0.id == feed.id })
       feeds.removeAll { $0.id == feed.id }
-      feeds.append(feed)
+      feeds.append(updated)
     }
     feeds.sort { ($0.sortOrder ?? 0, $0.id) < ($1.sortOrder ?? 0, $1.id) }
     let retained = Set((response.articles ?? []).map(\.id))
@@ -696,6 +778,53 @@ final class LibraryStore {
     try reloadLocal()
   }
 
+  private func prepareAfterSync(_ saved: SavedSession) async throws {
+    cacheArticles(saved)
+    let incomplete = activeFeeds.filter { $0.metadataIncomplete == true }
+    guard !incomplete.isEmpty else { return }
+    for feed in incomplete {
+      do { try await loadFeedMetadata(feed.id, saved: saved) }
+      catch is CancellationError { throw CancellationError() }
+      catch {
+        guard session?.token == saved.token else { throw CancellationError() }
+        context.rollback()
+        try reloadLocal()
+        self.error = error.localizedDescription
+        status = "同步完成，部分订阅的文章待刷新"
+      }
+    }
+    // A repair can also commit usable pages before a later page fails.
+    cacheArticles(saved)
+  }
+
+  private func loadFeedMetadata(_ id: String, saved: SavedSession) async throws {
+    let generation = catalogGeneration
+    var after: String?
+    repeat {
+      try Task.checkCancellation()
+      var query = URLComponents()
+      query.queryItems = [URLQueryItem(name: "feedId", value: id)]
+      if let after { query.queryItems?.append(URLQueryItem(name: "after", value: after)) }
+      let page: ArticlePage = try await api.request(
+        "/api/native/articles?" + (query.percentEncodedQuery ?? ""), token: saved.token)
+      guard session?.token == saved.token else { throw CancellationError() }
+      guard let index = feeds.firstIndex(where: { $0.id == id && $0.metadataIncomplete == true }) else { return }
+      guard generation == catalogGeneration else { throw CancellationError() }
+      for article in page.articles { try mergeArticle(article, owner: saved.account.id) }
+      after = page.next
+      if after == nil {
+        var complete = feeds
+        guard let catalog = try catalog(saved.account.id) else { throw CancellationError() }
+        complete[index].metadataIncomplete = catalog.syncCursor == nil ? false : nil
+        catalog.feeds = try JSONEncoder().encode(complete)
+      }
+      // Partial pages stay available offline. Only the final page and its completion marker commit together.
+      try context.save()
+    } while after != nil
+    catalogGeneration += 1
+    try reloadLocal()
+  }
+
   func command(_ path: String, method: String, fields: [String: String] = [:]) async throws {
     if method == "DELETE", path.hasPrefix("/api/feeds/") {
       try await unsubscribe([String(path.split(separator: "/").last!)])
@@ -712,29 +841,21 @@ final class LibraryStore {
     catalogGeneration += 1
     let id = path.split(separator: "/").last.map(String.init) ?? ""
     if path.hasPrefix("/api/feeds") {
-      do {
-        let result = try JSONDecoder().decode(APIEnvelope<FeedDTO>.self, from: data)
-        if let feed = result.data {
-          try applyFeed(feed)
-          // A newly added feed loads only its own article metadata.
-          do {
-            var after: String?
-            repeat {
-              var query = URLComponents()
-              query.queryItems = [URLQueryItem(name: "feedId", value: feed.id)]
-              if let after { query.queryItems?.append(URLQueryItem(name: "after", value: after)) }
-              let page: ArticlePage = try await api.request(
-                "/api/native/articles?" + (query.percentEncodedQuery ?? ""), token: saved.token)
-              guard session?.token == saved.token else { return }
-              for article in page.articles { try mergeArticle(article, owner: saved.account.id) }
-              after = page.next
-            } while after != nil
-          } catch {
-            guard session?.token == saved.token else { throw CancellationError() }
-            self.error = "订阅已添加，请下拉刷新获取文章"
-          }
+      let result = try JSONDecoder().decode(APIEnvelope<FeedDTO>.self, from: data)
+      guard var feed = result.data else { throw APIError(status: 0, message: "订阅响应无效") }
+      feed.metadataIncomplete = true
+      try applyFeed(feed)
+      do { try await loadFeedMetadata(feed.id, saved: saved) }
+      catch {
+        guard session?.token == saved.token else { throw CancellationError() }
+        context.rollback()
+        try reloadLocal()
+        if feeds.contains(where: { $0.id == feed.id && $0.metadataIncomplete == true }) {
+          self.error = "订阅已添加，请下拉刷新获取文章"
         }
       }
+      cacheArticles(saved)
+      return
     } else if path.hasPrefix("/api/folders") {
       if method == "DELETE" {
         folders.removeAll { $0.id == id }
@@ -754,6 +875,5 @@ final class LibraryStore {
     value.folders = try JSONEncoder().encode(folders)
     try context.save()
     try reloadLocal()
-    if method == "POST", path == "/api/feeds" { cacheArticles(saved) }
   }
 }

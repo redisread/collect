@@ -10,6 +10,29 @@ actor OfflineTransport: HTTPTransport {
   }
 }
 struct StoreTests {
+  @Test @MainActor func settingsBridgeRejectsUnconfirmedRetentionAndStaleOwner() async throws {
+    let transport = CountingTransport()
+    let container = try ModelContainer(for: Schema(versionedSchema: CollectSchema.self),
+      configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+    let store = LibraryStore(container: container,
+      api: APIClient(baseURL: try #require(URL(string: "https://example.test")), transport: transport),
+      restoreSession: false)
+    store.session = SavedSession(token: "test-a", account: Account(id: "a", name: "A", email: "a@example.test"))
+    let bridge = ReaderServices(store: store, owner: "a")
+    let files = ReaderFilePicker()
+    let prefs = try await bridge.settings(["operation": "get"], files: files) as? [String: Any]
+    #expect(prefs?["email"] as? String == "a@example.test")
+    #expect(prefs?["token"] == nil)
+    await #expect(throws: APIError.self) {
+      _ = try await bridge.settings(["operation": "retentionSave", "days": 7, "previousDays": 30, "confirmed": false], files: files)
+    }
+    store.session = SavedSession(token: "test-b", account: Account(id: "b", name: "B", email: "b@example.test"))
+    await #expect(throws: CancellationError.self) {
+      _ = try await bridge.settings(["operation": "sort", "value": "asc"], files: files)
+    }
+    #expect(await transport.calls().isEmpty)
+  }
+
   @Test @MainActor func offlineEditsCoalesceAndSurviveFailedSync() async throws {
     let container = try ModelContainer(
       for: Schema(versionedSchema: CollectSchema.self),

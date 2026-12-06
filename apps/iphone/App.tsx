@@ -1,5 +1,21 @@
-import { cleanup, host, mount, Scroll, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import {
+  cleanup,
+  computed,
+  host,
+  mount,
+  List,
+  setAccessibilityFocus,
+  signal,
+  Storage,
+  Text,
+  View,
+  type ListRef,
+  type ViewRef,
+} from "nsh";
+import { Input, Toolbar } from "nsh/base";
+import { SectionTabs } from "../client/Choice";
+import { SignIn } from "./SignIn";
+import { Settings } from "./Settings";
 import { ArticleDocument } from "../client/ArticleDocument";
 import { Subscriptions } from "../client/Subscriptions";
 import type { ManageTab } from "../client/navigation";
@@ -10,18 +26,32 @@ type ReaderArticle = Article & { translation?: Output };
 import { Action } from "../client/Action";
 import { ArticleRow } from "../client/ArticleRow";
 import { Reader } from "../client/Reader";
-import { foreground, inputColors } from "../client/appearance";
+import {
+  divider,
+  foreground,
+  inputColors,
+  muted,
+  paper,
+} from "../client/appearance";
 import type { Article, Feed } from "../client/api";
 
 type Field = "isRead" | "isStarred" | "isReadLater" | "readingProgress";
 type Catalog = {
   articles: Article[];
-  feeds: Feed[];
+  feeds: (Feed & { unreadCount?: number | null })[];
+  folders: { id: string; name: string }[];
   status: string;
   articleLink?: string;
 };
-function App() {
-  const catalog = signal<Catalog>({ articles: [], feeds: [], status: "" });
+function Library() {
+  const settingsOpen = signal(false);
+  const catalog = signal<Catalog>({
+    articles: [],
+    feeds: [],
+    folders: [],
+    status: "",
+  });
+  const feedsById = computed(() => new Map(catalog().feeds.map((feed) => [feed.id, feed])));
   const selected = signal<ReaderArticle | null>(null);
   const error = signal("");
   const scope = signal("all");
@@ -30,7 +60,6 @@ function App() {
   const searching = signal(false);
   const query = signal("");
   const matches = signal<Set<string> | null>(null);
-  const hideRead = signal(false);
   let searchGeneration = 0;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => {
@@ -38,6 +67,7 @@ function App() {
     searchGeneration++;
   });
   function search(text: string) {
+    if (text !== query()) retained.set(null);
     query.set(text);
     clearTimeout(searchTimer);
     const ticket = ++searchGeneration;
@@ -60,8 +90,94 @@ function App() {
   const browse = signal<{ type: "feed" | "folder"; id: string | null } | null>(
     null,
   );
+  const scopeKey = () =>
+    browse() ? JSON.stringify([browse()!.type, browse()!.id]) : scope();
+  const preferences = signal<Record<string, boolean>>({});
+  const hideRead = () =>
+    scope() !== "unread" && preferences()[scopeKey()] === true;
+  const retained = signal<string | null>(null);
+  const storageKey = (key: string) => "collect.iphone.hideRead.v1." + key;
+  async function readPreference() {
+    const key = scopeKey();
+    if (Object.hasOwn(preferences(), key) || scope() === "unread") return;
+    try {
+      const value = await Storage.getItem(storageKey(key));
+      if (!Object.hasOwn(preferences(), key))
+        preferences.set({ ...preferences(), [key]: value === "true" });
+    } catch {
+      /* Device storage may be unavailable; filtering still works in memory. */
+    }
+  }
+  void readPreference();
+  function setHideRead(value: boolean) {
+    const key = scopeKey();
+    retained.set(null);
+    preferences.set({ ...preferences(), [key]: value });
+    void run(async () => {
+      await Storage.setItem(storageKey(key), String(value));
+    });
+  }
+  let list: ListRef | undefined;
+  let settingsButton: ViewRef | undefined;
+  const rowRefs = new Map<string, ViewRef>();
+  const pageSize = 40;
+  const limit = signal(pageSize);
+  const rowMenu = signal<string | null>(null);
+  const bookmark = signal<{
+    id?: string;
+    index: number;
+    offset: number;
+    focus?: string;
+    rowsAfterAnchor: number;
+  } | null>(null);
+  let restoring = false;
+  let focusAfterLayout: string | undefined;
+  function focus(ref?: ViewRef) {
+    if (ref) {
+      ref.focus();
+      setAccessibilityFocus(ref);
+    }
+  }
+  function registerRow(id: string, ref: ViewRef) {
+    rowRefs.set(id, ref);
+    if (focusAfterLayout === id) {
+      focusAfterLayout = undefined;
+      focus(ref);
+    }
+    return () => {
+      if (rowRefs.get(id) === ref) rowRefs.delete(id);
+    };
+  }
+  async function measureBookmark(focusId?: string) {
+    focusAfterLayout = undefined;
+    const items = rows();
+    const position = await list?.measureScrollPosition().catch(() => null);
+    const index = position?.index ?? 0;
+    return {
+      id: items[index]?.id,
+      index,
+      offset: position?.offset ?? 0,
+      focus: focusId,
+      rowsAfterAnchor: Math.max(0, Math.min(limit(), items.length) - index - 1),
+    };
+  }
+  function restore() {
+    const position = returnPosition();
+    if (!restoring || !position || !list) return;
+    restoring = false;
+    limit.set(renderLimit());
+    bookmark.set(null);
+    if (position.index >= 0)
+      list.scrollToIndex({
+        index: position.index,
+        viewOffset: -position.offset,
+        animated: false,
+      });
+    if (!position.focus) focus(settingsButton);
+    else if (rowRefs.has(position.focus)) focus(rowRefs.get(position.focus));
+    else focusAfterLayout = position.focus;
+  }
   let navigation: string[] = [];
-  const limit = signal(40);
   const documentVersion = signal(0);
   let opening = 0;
   let receivedCatalog = false;
@@ -85,23 +201,34 @@ function App() {
     }
   }
   async function open(id: string, refreshOnly = false) {
+    const generation = refreshOnly ? opening : ++opening;
     if (!refreshOnly) {
-      if (!selected()) navigation = rows().map((row) => row.id);
+      if (!selected()) {
+        navigation = rows().map((row) => row.id);
+        if (!managing() && !settingsOpen()) {
+          const position = await measureBookmark(id);
+          if (generation !== opening) return;
+          bookmark.set(position);
+        }
+      }
       managing.set(false);
+      settingsOpen.set(false);
       toolsVisible.set(false);
     }
-    const generation = refreshOnly ? opening : ++opening;
     await run(async () => {
       const item = await host.call<ReaderArticle>("openArticle", {
         id,
         refreshOnly,
       });
-      if (generation === opening && (!refreshOnly || selected()?.id === id))
+      if (generation === opening && (!refreshOnly || selected()?.id === id)) {
+        if (!refreshOnly) retained.set(id);
         selected.set(item);
+      }
     });
   }
   function close() {
     opening++;
+    restoring = !!bookmark();
     selected.set(null);
     toolsVisible.set(false);
   }
@@ -121,7 +248,20 @@ function App() {
       await host.call(method, { id });
     });
   }
-  function rows() {
+  function libraryTitle() {
+    const filter = browse();
+    if (!filter) return "Collect";
+    if (filter.type === "feed")
+      return (
+        catalog().feeds.find((feed) => feed.id === filter.id)?.title ??
+        "订阅文章"
+      );
+    return filter.id === null
+      ? "未分类"
+      : (catalog().folders.find((folder) => folder.id === filter.id)?.name ??
+          "文件夹");
+  }
+  const scopedRows = computed(() => {
     const filter = browse();
     const feedIds =
       filter?.type === "folder"
@@ -135,7 +275,6 @@ function App() {
       (a) =>
         (!filter ||
           (feedIds ? feedIds.has(a.feedId) : a.feedId === filter.id)) &&
-        (!hideRead() || !a.isRead) &&
         (!matches() || matches()!.has(a.id)),
     );
     return articles.filter(
@@ -145,7 +284,37 @@ function App() {
         (scope() === "starred" && a.isStarred) ||
         (scope() === "later" && a.isReadLater),
     );
-  }
+  });
+  const rows = computed(() =>
+    hideRead()
+      ? scopedRows().filter((row) => !row.isRead || row.id === retained())
+      : scopedRows(),
+  );
+  const returnPosition = computed(() => {
+    const saved = bookmark();
+    if (!saved) return null;
+    const items = rows();
+    const anchor = items.findIndex((item) => item.id === saved.id);
+    const index = anchor < 0 ? Math.min(saved.index, items.length - 1) : anchor;
+    const focusIndex = saved.focus
+      ? items.findIndex((item) => item.id === saved.focus)
+      : -1;
+    // Keep the previously rendered rows below the anchor so scrolling can restore its offset.
+    const end = Math.min(
+      items.length,
+      Math.max(index + saved.rowsAfterAnchor + 1, focusIndex + 1),
+    );
+    return {
+      index,
+      offset: saved.offset,
+      focus: saved.focus && items[focusIndex < 0 ? index : focusIndex]?.id,
+      end,
+    };
+  });
+  const renderLimit = () =>
+    Math.max(limit(), Math.ceil((returnPosition()?.end ?? 0) / pageSize) * pageSize);
+  const filteredEmpty = () =>
+    hideRead() && scopedRows().length > 0 && rows().length === 0;
   cleanup(
     host.on<Catalog>("catalog", (snapshot) => {
       receivedCatalog = true;
@@ -178,10 +347,23 @@ function App() {
     if (snapshot.articleLink && !opening) void open(snapshot.articleLink);
   });
   return (
-    <View style={{ flex: 1, padding: 12, gap: 8 }}>
-      <Text style={{ fontSize: 24, fontWeight: "bold", color: foreground() }}>
-        Collect
-      </Text>
+    <View
+      style={{
+        flex: 1,
+        paddingHorizontal: 16,
+        paddingVertical: 8,
+        gap: 6,
+        backgroundColor: paper(),
+      }}
+    >
+      <If when={settingsOpen()}>
+        <Settings
+          onBack={() => {
+            restoring = !!bookmark();
+            settingsOpen.set(false);
+          }}
+        />
+      </If>
       <If when={!!error()}>
         <Text style={{ color: foreground() }}>{error()}</Text>
       </If>
@@ -190,15 +372,17 @@ function App() {
           tab={tab()}
           onTab={(value) => tab.set(value)}
           operations={subscriptions}
+          catalog={catalog()}
           onExpired={() => error.set("请重新登录")}
           onBack={() => managing.set(false)}
           onBrowse={(type, id) => {
             search("");
             searching.set(false);
-            hideRead.set(false);
+            retained.set(null);
             browse.set({ type, id });
             scope.set("all");
-            limit.set(40);
+            void readPreference();
+            limit.set(pageSize);
             managing.set(false);
           }}
           onMarkRead={(type, id) =>
@@ -209,50 +393,28 @@ function App() {
           }
         />
       </If>
-      <If when={!selected() && !managing()}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
-          <Each
-            of={[
-              ["all", "全部"],
-              ["unread", "未读"],
-              ["starred", "我的收藏"],
-              ["later", "稍后读"],
-            ]}
-          >
-            {(s) => (
-              <Action
-                label={s()[1]}
-                onPress={() => {
-                  search("");
-                  searching.set(false);
-                  hideRead.set(false);
-                  browse.set(null);
-                  scope.set(s()[0]);
-                  limit.set(40);
-                }}
-              />
-            )}
-          </Each>
-          <Action
-            label={searching() ? "收起搜索" : "搜索文章"}
-            onPress={() => {
-              searching.set(!searching());
-              if (!searching()) search("");
+      <If when={!selected() && !managing() && !settingsOpen()}>
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: 4,
+          }}
+        >
+          <Text
+            role="header"
+            style={{
+              flex: 1,
+              color: foreground(),
+              fontSize: 28,
+              fontWeight: 600,
             }}
-          />
+          >
+            {libraryTitle()}
+          </Text>
           <Action
-            label={hideRead() ? "显示已读" : "隐藏已读"}
-            onPress={() => hideRead.set(!hideRead())}
-          />
-          <Action
-            label="同步"
-            onPress={() =>
-              run(async () => {
-                await host.call("refresh");
-              })
-            }
-          />
-          <Action
+            toolbar
             label="管理订阅"
             onPress={() => {
               tab.set("feeds");
@@ -260,14 +422,77 @@ function App() {
             }}
           />
           <Action
+            toolbar
             label="设置"
+            onRef={(ref) => {
+              settingsButton = ref;
+            }}
             onPress={() =>
-              run(async () => {
-                await host.call("showSettings");
+              void run(async () => {
+                const generation = ++opening;
+                const position = await measureBookmark();
+                if (generation === opening) {
+                  bookmark.set(position);
+                  settingsOpen.set(true);
+                }
               })
             }
           />
         </View>
+        <SectionTabs
+          label="文章范围"
+          value={browse() ? "" : scope()}
+          items={[
+            { value: "all", title: "全部" },
+            { value: "unread", title: "未读" },
+            { value: "starred", title: "我的收藏" },
+            { value: "later", title: "稍后读" },
+          ]}
+          onChange={(value) => {
+            search("");
+            searching.set(false);
+            retained.set(null);
+            browse.set(null);
+            scope.set(value);
+            void readPreference();
+            limit.set(pageSize);
+          }}
+        />
+        <Toolbar
+          accessibilityLabel="文章工具"
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            gap: 2,
+            borderBottomWidth: 1,
+            borderColor: divider(),
+          }}
+        >
+          <Action
+            toolbar
+            label={searching() ? "收起搜索" : "搜索文章"}
+            onPress={() => {
+              searching.set(!searching());
+              if (!searching()) search("");
+            }}
+          />
+          <If when={scope() !== "unread"}>
+            <Action
+              toolbar
+              label={hideRead() ? "显示已读" : "隐藏已读"}
+              onPress={() => setHideRead(!hideRead())}
+            />
+          </If>
+          <Action
+            toolbar
+            label="同步"
+            onPress={() =>
+              run(async () => {
+                await host.call("refresh");
+              })
+            }
+          />
+        </Toolbar>
         <If when={searching()}>
           <Input
             accessibilityLabel="搜索标题、摘要或缓存正文"
@@ -277,34 +502,70 @@ function App() {
             style={{ height: 44, padding: 8, ...inputColors() }}
           />
         </If>
-        <Text style={{ color: foreground() }}>{catalog().status}</Text>
-        <Scroll style={{ flex: 1 }}>
-          <View style={{ gap: 5 }}>
-            <Each of={rows().slice(0, limit())} key={(a) => a.id}>
-              {(a) => (
-                <ArticleRow
-                  article={a()}
-                  onRef={() => {}}
-                  onOpen={() => open(a().id)}
-                  onFlag={(field) => toggle(a(), field)}
-                />
-              )}
-            </Each>
-            <If when={rows().length > limit()}>
+        <If when={!!catalog().status}>
+          <Text style={{ color: muted(), fontSize: 13 }}>
+            {catalog().status}
+          </Text>
+        </If>
+        <List
+          testID="iphone-article-list"
+          ref={(ref) => {
+            list = ref;
+          }}
+          onLayout={restore}
+          each={rows().slice(0, renderLimit())}
+          keyExtractor={(article) => article.id}
+          estimatedItemSize={68}
+          style={{ flex: 1 }}
+          empty={
+            <View>
+              <Text style={{ color: muted(), paddingVertical: 16 }}>
+                {filteredEmpty() ? "暂无未读文章" : "暂无文章"}
+              </Text>
+              <If when={filteredEmpty()}>
+                <Action label="显示全部" onPress={() => setHideRead(false)} />
+              </If>
+            </View>
+          }
+          footer={
+            <If when={rows().length > renderLimit()}>
               <Action
+                toolbar
                 label="加载更多"
-                onPress={() => limit.set(limit() + 40)}
+                onPress={() => limit.set(renderLimit() + pageSize)}
               />
             </If>
-            <If when={!rows().length}>
-              <Text style={{ color: foreground() }}>暂无文章</Text>
-            </If>
-          </View>
-        </Scroll>
+          }
+        >
+          {(article) => (
+            <ArticleRow
+              article={article()}
+              layout="compact"
+              source={feedsById().get(article().feedId)?.title}
+              onRef={(ref, id) => registerRow(id, ref)}
+              menu={{
+                open: rowMenu() === article().id,
+                showTrigger: true,
+                setOpen: (open) => {
+                  if (open) rowMenu.set(article().id);
+                  else if (rowMenu() === article().id) rowMenu.set(null);
+                },
+                later: () => toggle(article(), "isReadLater"),
+                original: () => nativeAction("openOriginal", article().id),
+              }}
+              onOpen={() => open(article().id)}
+              onFlag={(field) => toggle(article(), field)}
+            />
+          )}
+        </List>
       </If>
       <If when={!!selected()}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
+        <Toolbar
+          accessibilityLabel="阅读工具"
+          style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}
+        >
           <Action
+            toolbar
             label={toolsVisible() ? "收起阅读操作" : "更多阅读操作"}
             onPress={() => toolsVisible.set(!toolsVisible())}
           />
@@ -327,7 +588,7 @@ function App() {
               }
             />
           </If>
-        </View>
+        </Toolbar>
       </If>
       <Each
         of={selected() ? [{ ...selected()!, revision: documentVersion() }] : []}
@@ -347,7 +608,7 @@ function App() {
                 renderBody={renderBody}
               />
             )}
-            feed={catalog().feeds.find((f) => f.id === a().feedId)}
+            feed={feedsById().get(a().feedId)}
             onAutoExtract={() => nativeAction("enableExtraction", a().id)}
             onRef={() => {}}
             registerFlush={() => {}}
@@ -371,6 +632,27 @@ function App() {
           />
         )}
       </Each>
+    </View>
+  );
+}
+function App() {
+  const session = signal<boolean | null>(null);
+  const error = signal("");
+  void host
+    .call<boolean>("sessionState")
+    .then((value) => session.set(value))
+    .catch(() => error.set("无法读取账号状态"));
+  return (
+    <View style={{ flex: 1, backgroundColor: paper() }}>
+      <If when={!!error()}>
+        <Text style={{ color: foreground() }}>{error()}</Text>
+      </If>
+      <If when={session() === false}>
+        <SignIn />
+      </If>
+      <If when={session() === true}>
+        <Library />
+      </If>
     </View>
   );
 }

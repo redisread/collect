@@ -1,7 +1,7 @@
-import { foreground, inputColors } from "./appearance";
+import { divider, foreground, inputColors } from "./appearance";
 import { Choice } from "./Choice";
-import { Input } from "nsh/base";
-import { signal, Text, View } from "nsh";
+import { AlertDialog, Input } from "nsh/base";
+import { cleanup, signal, Text, View } from "nsh";
 import type { SmartFolderCondition, SmartFolderRules } from "../../api/src/db/schema";
 import { api, RequestError, type Feed, type SmartGroup } from "./api";
 import { Action } from "./Action";
@@ -11,7 +11,7 @@ const operators = { contains: "包含", equals: "等于", startsWith: "开头是
 function options(values: Record<string, string>) { return Object.entries(values).map(([value,title]) => ({value,title})); }
 function blank(): SmartFolderCondition { return { field: "title", operator: "contains", value: "" }; }
 type Row = SmartFolderCondition & { key: number };
-const fieldStyle = () => ({ height: 40, padding: 8, ...inputColors() });
+const fieldStyle = () => ({ height: 44, padding: 8, ...inputColors() });
 
 export function SmartGroups(props: { feeds: Feed[]; onExpired: () => void }) {
   const groups = signal<SmartGroup[]>([]);
@@ -20,10 +20,11 @@ export function SmartGroups(props: { feeds: Feed[]; onExpired: () => void }) {
   const name = signal("");
   const logic = signal<"AND" | "OR">("AND");
   const conditions = signal<Row[]>([]);
-  const confirming = signal("");
   const busy = signal(false);
   const error = signal("");
   let key = 0;
+  let alive = true;
+  cleanup(() => { alive = false; });
   function begin(group?: SmartGroup) {
     if (busy()) return;
     error.set("");
@@ -33,7 +34,7 @@ export function SmartGroups(props: { feeds: Feed[]; onExpired: () => void }) {
       catch { error.set("分组规则无法读取"); return; }
     }
     id.set(group?.id ?? ""); name.set(group?.name ?? ""); logic.set(rules.operator);
-    conditions.set(rules.conditions.map(c => ({ ...c, key: ++key }))); confirming.set(""); editing.set(true);
+    conditions.set(rules.conditions.map(c => ({ ...c, key: ++key }))); editing.set(true);
   }
   function change(row: Row, patch: Partial<SmartFolderCondition>) {
     conditions.update(rows => rows.map(c => c.key === row.key ? { ...c, ...patch } : c));
@@ -60,24 +61,27 @@ export function SmartGroups(props: { feeds: Feed[]; onExpired: () => void }) {
   }
   const load = () => run(async () => groups.set(await api.smartGroups()));
   void load();
-  return <View style={{ gap: 8 }}>
-    <If when={!!error()}><Text style={{ color: foreground() }}>{error()}</Text></If>
-    <If when={!editing()}><Action label="创建智能分组" onPress={() => begin()} /><Action label="刷新智能分组" onPress={load} />
+  return <View style={{ gap: 16 }}>
+    <If when={!!error()}><Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>{error()}</Text></If>
+    <If when={!editing()}><Action primary label="创建智能分组" onPress={() => begin()} /><Action toolbar label="刷新智能分组" onPress={load} />
       <Each of={groups()}>{group => <View style={{ gap: 4 }}>
-        <Text style={{ color: foreground() }}>{group().name}</Text><Action label={"编辑 " + group().name} onPress={() => begin(group())} />
-        <Action label={"删除 " + group().name} onPress={() => confirming.set(group().id)} />
-        <If when={confirming() === group().id}>
-          <Action label="确认删除分组" onPress={() => run(async () => {
-            const target = group().id; await api.removeGroup(target); groups.update(items => items.filter(g => g.id !== target)); confirming.set("");
-          })} /><Action label="取消删除" onPress={() => confirming.set("")} />
-        </If>
+        <Text style={{ color: foreground() }}>{group().name}</Text><Action toolbar label={"编辑 " + group().name} onPress={() => begin(group())} />
+        <Action toolbar label={"删除 " + group().name} onPress={() => {
+          const target = group().id;
+          void run(async () => {
+            const result = await AlertDialog.show({ title: group().name, closeOnEscape: true,
+              actions: [{ id: "cancel", label: "取消删除", role: "cancel" }, { id: "delete", label: "确认删除分组", role: "destructive" }] });
+            if (!alive || result.action !== "delete") return;
+            await api.removeGroup(target); groups.update(items => items.filter(g => g.id !== target));
+          });
+        }} />
       </View>}</Each>
     </If>
     <If when={editing() && busy()}><Text style={{ color: foreground() }}>正在保存分组…</Text></If>
     <If when={editing() && !busy()}>
       <Input accessibilityLabel="分组名称" placeholder="分组名称" value={name()} onChange={({value}) => name.set(value)} style={fieldStyle()} />
       <Choice accessibilityLabel="条件关系" value={logic()} items={[{value:"AND",title:"满足全部条件"},{value:"OR",title:"满足任一条件"}]} onChange={({value}) => logic.set(value === "OR" ? "OR" : "AND")} />
-      <Each of={conditions()} key={row => row.key}>{row => <View style={{ gap: 4 }}>
+      <Each of={conditions()} key={row => row.key}>{row => <View style={{ gap: 8, paddingTop: 12, borderTopWidth: 1, borderColor: divider() }}>
         <View style={{ flexDirection: "row", gap: 5, flexWrap: "wrap" }}>
           <Choice accessibilityLabel="匹配字段" value={row().field} items={options(fields)} onChange={({value}) => {
             if (value && value in fields) change(row(), { field: value as Row["field"], value: "", operator: value === "feedId" ? "equals" : row().operator });
@@ -85,14 +89,14 @@ export function SmartGroups(props: { feeds: Feed[]; onExpired: () => void }) {
           <Choice accessibilityLabel="匹配方式" value={row().operator} items={options(operators)} onChange={({value}) => {
             if (value && value in operators) change(row(), { operator: value as Row["operator"] });
           }} />
-          <Action label="移除条件" onPress={() => conditions.update(rows => rows.filter(c => c.key !== row().key))} />
+          <Action toolbar label="移除条件" onPress={() => conditions.update(rows => rows.filter(c => c.key !== row().key))} />
         </View>
         <If when={row().field === "feedId" && row().operator === "equals"} else={<Input accessibilityLabel="条件值" placeholder="条件值" value={row().value} onChange={({value}) => change(row(), {value})} style={fieldStyle()} />}>
           <Choice accessibilityLabel="匹配订阅源" value={row().value} placeholder="选择订阅源" items={props.feeds.map(f => ({value:f.id,title:f.title}))} onChange={({value}) => change(row(), {value:value ?? ""})} />
         </If>
       </View>}</Each>
       <Action label="添加条件" onPress={() => conditions.update(rows => [...rows, { ...blank(), key: ++key }])} />
-      <Action label="保存分组" onPress={save} /><Action label="取消编辑" onPress={() => { if (!busy()) editing.set(false); }} />
+      <Action primary label="保存分组" onPress={save} /><Action toolbar label="取消编辑" onPress={() => { if (!busy()) editing.set(false); }} />
     </If>
   </View>;
 }
