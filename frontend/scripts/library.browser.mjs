@@ -488,6 +488,47 @@ regression('OPML remembers a zero-addition detail when subsequent history only r
   assert.deepEqual(feeds.slice(before), [['B']]);
 });
 
+for (const remaining of ['none', 'initial load', 'another import']) {
+  regression(`OPML zero additions resolve only the speculative refresh failure; remaining: ${remaining}`, async t => {
+    const endpoint = `${origin}/api/feeds`;
+    const { page, button } = await library(t, 1557, new Map([[endpoint, 503]]));
+    const rows = [opmlRow('preview'), opmlRow('empty', 'completed')];
+    if (remaining === 'another import') rows.push(opmlRow('other', 'completed'));
+    let reads = 0;
+    await page.route(endpoint, route => {
+      reads++;
+      if (reads === 1 && remaining === 'initial load') return route.fulfill({ status: 503, json: { error: '初始目录读取失败' } });
+      if (reads === 2) return route.fulfill({ status: 503, json: { error: '导入后目录读取失败' } });
+      return route.fulfill({ json: { success: true, data: [] } });
+    });
+    await page.route(`${origin}/api/opml/jobs`, route => route.fulfill({ json: { success: true, data: rows } })); // No counts in history.
+    await page.route(`${origin}/api/opml/jobs/*`, route => {
+      const row = rows.find(row => route.request().url().endsWith('/' + row.id));
+      return route.fulfill({ json: { success: true, data: { ...row, total: 1, ready: Number(row.status === 'preview'),
+        imported: Number(row.id === 'other'), skipped: Number(row.id === 'empty'), failed: 0, items: [] } } });
+    });
+    await page.goto(`${origin}/#manage=feeds`);
+    const speculative = page.waitForResponse(response => response.url() === endpoint && response.status() === 503 && reads === 2);
+    await page.getByRole('tab', { name: 'OPML', exact: true }).click();
+    await speculative;
+    const retry = button('刷新管理列表');
+    await retry.waitFor();
+    await page.getByText('正在处理…', { exact: true }).filter({ visible: true }).first().waitFor({ state: 'hidden' });
+    await button('empty.opml · 已完成').click();
+    await page.getByText(/此任务没有新增订阅/).waitFor();
+    assert.equal(reads, 2, 'the zero-addition detail resolves its claim without another catalogue GET');
+    if (remaining === 'initial load') await page.getByText(/初始目录读取失败/).waitFor();
+    if (remaining === 'another import') {
+      await button('other.opml · 已完成').click();
+      await page.getByText(/新增 1 个订阅，但订阅列表尚未刷新/).waitFor();
+    }
+    if (remaining !== 'none') await retry.click();
+    await retry.waitFor({ state: 'hidden' });
+    await page.getByText(/导入后目录读取失败|初始目录读取失败|订阅列表尚未刷新/).waitFor({ state: 'hidden' });
+    assert.equal(reads, remaining === 'none' ? 2 : 3);
+  });
+}
+
 regression('OPML manual catalogue refresh clears failure guidance on the selected completed job', async t => {
   const a = opmlRow('selected', 'running');
   const { page, button, tab, reads } = await concurrentImports(t, [a]);

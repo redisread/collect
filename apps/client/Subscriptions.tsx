@@ -89,7 +89,7 @@ export function Subscriptions(props: { catalog?: SubscriptionCatalog; operations
       if (editing() && !entries.some(entry => entry.id === editing())) { editing.set(""); name.set(""); }
     });
   });
-  async function reload(afterSave = false) {
+  async function reload(reason: "catalogue" | "saved" | "import" = "catalogue") {
     try {
       if (!props.catalog) {
         const [sources, groups] = await Promise.all([service.feeds(), service.folders()]);
@@ -101,14 +101,17 @@ export function Subscriptions(props: { catalog?: SubscriptionCatalog; operations
     } catch (cause) {
       if (!alive) return false;
       if (cause instanceof RequestError && cause.status === 401) props.onExpired();
-      else loadError.set(afterSave ? "操作已保存，重新加载订阅失败，请刷新" : cause instanceof Error ? cause.message : "订阅列表加载失败，请重试");
+      else if (reason !== "import") {
+        // The import controller owns its retry warning until it knows which jobs added feeds.
+        loadError.set(reason === "saved" ? "操作已保存，重新加载订阅失败，请刷新" : cause instanceof Error ? cause.message : "订阅列表加载失败，请重试");
+      }
       return false;
     }
   }
-  async function refreshCatalogue() {
+  async function refreshCatalogue(reason: "catalogue" | "import" = "catalogue") {
     if (!alive || busy()) return false;
     busy.set(true);
-    try { return await reload(); }
+    try { return await reload(reason); }
     finally { busy.set(false); }
   }
   async function run(action: () => Promise<unknown>, mutation = true, confirmation?: AlertDialogOptions) {
@@ -122,7 +125,7 @@ export function Subscriptions(props: { catalog?: SubscriptionCatalog; operations
       await action();
       if (mutation) {
         editing.set(""); name.set("");
-        return await (imports ? imports.withSnapshot(() => reload(true)) : reload(true));
+        return await (imports ? imports.withSnapshot(() => reload("saved")) : reload("saved"));
       }
       return true;
     } catch (cause) {
@@ -155,7 +158,7 @@ export function Subscriptions(props: { catalog?: SubscriptionCatalog; operations
   const initialLoad = refreshCatalogue();
   const imports = props.operations ? undefined : createOpmlController(props.onExpired, async () => {
     await initialLoad;
-    return refreshCatalogue();
+    return refreshCatalogue("import");
   });
   return <View style={{ flex: 1, width: "100%", maxWidth: 760, alignSelf: "center", gap: 8 }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center" }}>
