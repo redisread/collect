@@ -158,9 +158,13 @@ final class ReaderService {
             }
             if (!action.equals("change")) throw new Failure("未知操作");
             String field = args.getString("field");
-            if (!field.equals("isStarred") && !field.equals("isRead")) throw new Failure("无效的操作");
+            if (!field.equals("isStarred") && !field.equals("isRead") && !field.equals("isReadLater")) throw new Failure("无效的操作");
             boolean value = args.getBoolean("value");
-            long version = args.getLong("version");
+            // Compact search/group results lack laterVersion. Resolve it only on an explicit
+            // read-later command, with the same account token as the conditional write.
+            long version = field.equals("isReadLater") && !args.has("version")
+                    ? request("GET", path, token, null).getJSONObject("data").getLong("laterVersion")
+                    : args.getLong("version");
             if (field.equals("isStarred")) {
                 library.enqueue(id, value, version);
                 try {

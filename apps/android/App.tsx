@@ -10,13 +10,36 @@ import { Action } from "../client/Action";
 import { accent, divider, foreground, inputColors, keyboardFocusRing, muted, paper, selection } from "../client/appearance";
 import type { Article, Feed, Folder, SmartGroup } from "../client/api";
 
-type Row = Article & { starVersion: number; readVersion: number; offline?: boolean; pending?: boolean; progressPending?: boolean; removed?: boolean; conflict?: boolean };
+type Row = Omit<Article, "url"> & { url?: string; laterVersion?: number; starVersion: number; readVersion: number; offline?: boolean; pending?: boolean; progressPending?: boolean; removed?: boolean; conflict?: boolean };
 type Page = { articles: Row[]; next: string | null; offline?: boolean; pending: boolean; progressPending?: boolean };
 type SearchPage = { articles: Row[]; total: number; page: number; pageSize: number; query: string };
 type Collection<T> = { success: boolean; data: T[]; offline?: boolean };
 
 async function call<T>(name: string, args = {}): Promise<T> {
   return JSON.parse(await host.call<string>(name, args));
+}
+
+type Flag = "isRead" | "isStarred" | "isReadLater";
+type RowCommand = Flag | "original";
+
+function rowMenuItems(row: Row) {
+  const item = (command: RowCommand, label: string) => ({command, label,
+    // Android keeps an open popup's item IDs even if its List cell is recycled.
+    id: JSON.stringify([row.id, command, command === "original" ? null : !row[command]]),
+  });
+  return [item("isRead", row.isRead ? "标为未读" : "标为已读"), item("isStarred", row.isStarred ? "取消收藏" : "收藏"),
+    item("isReadLater", row.isReadLater ? "移出稍后读" : "加入稍后读"), item("original", "打开原文")];
+}
+
+function RowMenu(props: {row: Row; disabled: boolean; onCommand: (row: Row, command: RowCommand) => void}) {
+  const items = computed(() => rowMenuItems(props.row));
+  return <MenuButton accessibilityLabel={"文章操作：" + props.row.title} title={props.row.title} disabled={props.disabled}
+    items={items().map(({id, label}) => ({id, label}))} onSelect={({id}) => {
+      const chosen = items().find(item => item.id === id);
+      if (chosen) props.onCommand(props.row, chosen.command);
+    }} style={{minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center", borderBottomWidth: 1, borderBottomColor: divider()}}>
+    <Text style={{fontSize: 20, color: muted()}}>⋯</Text>
+  </MenuButton>;
 }
 
 function App() {
@@ -401,10 +424,20 @@ function App() {
     collapsedFolders.set(next);
   }
 
-  async function change(row: Row, field: "isRead" | "isStarred") {
-    const updated = await call<Row>("change", {
-      id: row.id, field, value: !row[field], version: field === "isRead" ? (row.readVersion ?? 0) : (row.starVersion ?? 0),
+  function rowCommand(row: Row, command: RowCommand) {
+    if (command !== "original") { void run(() => change(row, command)); return; }
+    void run(async () => {
+      // Compact search/group rows omit the URL. Reading native detail does not mark it read.
+      const url = row.url || (await call<Row>("article", {id: row.id})).url;
+      if (!signedIn()) return;
+      if (!url) throw new Error("没有可打开的原文地址");
+      await host.call("openLink", {url});
     });
+  }
+
+  async function change(row: Row, field: Flag) {
+    const version = field === "isReadLater" ? row.laterVersion : field === "isRead" ? row.readVersion ?? 0 : row.starVersion ?? 0;
+    const updated = await call<Row>("change", {id: row.id, field, value: !row[field], ...(version === undefined ? {} : {version})});
     updateRow(updated);
     if (updated.pending) pending.set(true);
   }
@@ -560,8 +593,12 @@ function App() {
           })}/>
           </If>
           <List viewport="parent" each={searchOpen() ? searchRows() : rows()} estimatedItemSize={68}>{a =>
-            <ArticleRow article={a()} source={sourceNames().get(a().feedId)} onRef={() => {}} onOpen={() => void run(async () => current.set(await call<Row>("article", {id: a().id})))}
-              onFlag={field => void run(() => change(a(), field))}/>
+            <View style={{flexDirection: "row"}}>
+              <View style={{flex: 1, minWidth: 0}}><ArticleRow article={a()} source={sourceNames().get(a().feedId)} onRef={() => {}}
+                onOpen={() => void run(async () => current.set(await call<Row>("article", {id: a().id})))}
+                onFlag={field => void run(() => change(a(), field))}/></View>
+              <RowMenu row={a()} disabled={busy()} onCommand={rowCommand}/>
+            </View>
           }</List>
           <If when={!searchOpen() && rows().length === 0 && offlinePage()}><Text style={{color: foreground()}}>此订阅没有可用的离线文章</Text></If>
           <If when={!searchOpen() && rows().length === 0 && !offlinePage() && !groupError()}><Text style={{color: foreground()}}>暂无文章</Text></If>
