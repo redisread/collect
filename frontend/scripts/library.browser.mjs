@@ -307,17 +307,17 @@ const opmlRow = (id, status = 'preview') => ({ id, fileName: `${id}.opml`, statu
 const previews = n => Array.from({ length: n }, (_, i) => opmlRow(`preview-${i}`));
 async function concurrentImports(t, rows, { failures = [], status = 503, confirm } = {}) {
   const jobs = `${origin}/api/opml/jobs`, unavailable = new Set();
-  const { page, button } = await library(t, 1557, new Map(failures.map(id => [`${jobs}/${id}`, status])));
+  const { page, button } = await library(t, 1557, new Map(failures.map(id => [id === 'history' ? jobs : `${jobs}/${id}`, status])));
   const tab = name => page.getByRole('tab', { name, exact: true });
   const reads = [], feeds = [];
   const reply = (route, data) => route.fulfill({ json: { success: true, data } });
-  await page.route(jobs, route => reply(route, rows.slice(0, 20)));
+  await page.route(jobs, route => unavailable.has('history') ? route.fulfill({ status, json: { error: '历史暂不可用' } }) : reply(route, rows.slice(0, 20)));
   await page.route(`${jobs}/*`, route => {
     const id = new URL(route.request().url()).pathname.split('/').at(-1);
     reads.push(id);
     if (unavailable.has(id)) return route.fulfill({ status, json: { error: '稍后再试' } });
     const row = rows.find(row => row.id === id);
-    return reply(route, { ...row, total: 1, ready: Number(row.status === 'preview'), imported: Number(row.status === 'completed'), skipped: 0, failed: 0, items: [] });
+    return reply(route, { ...row, total: row.total ?? 1, ready: Number(row.status === 'preview'), imported: Number(row.status === 'completed'), skipped: 0, failed: 0, items: [] });
   });
   if (confirm) await page.route(`${jobs}/*/confirm`, confirm);
   await page.route(`${origin}/api/feeds`, route => {
@@ -424,6 +424,161 @@ regression('OPML owns a displaced confirmation across unmount even if the POST o
   assert.equal(posts, 1);
   assert.equal(feeds.length, before + 1);
 });
+
+regression('OPML retries the displaced selected detail while history is unavailable', async t => {
+  const a = opmlRow('outside', 'running'), rows = [opmlRow('other', 'running'), ...previews(18), a];
+  const { page, button, feeds, reads, unavailable } = await concurrentImports(t, rows, { failures: ['outside', 'history'] });
+  await button('outside.opml · 导入中').click();
+  await page.getByText(/^共 1 项/).waitFor();
+  const before = feeds.length;
+  rows.unshift(opmlRow('newest'));
+  unavailable.add('outside');
+  await button('重新读取任务').waitFor();
+  unavailable.delete('outside'); unavailable.add('history');
+  const attempts = reads.filter(id => id === 'outside').length;
+  a.status = 'completed';
+  await button('重新读取任务').click();
+  await page.getByText(/已新增 1 个订阅，订阅列表已刷新/).waitFor();
+  assert.equal(reads.filter(id => id === 'outside').length, attempts + 1);
+  assert.deepEqual(feeds.slice(before), [['outside']]);
+});
+
+for (const confirmed of ['running', 'completed']) {
+  regression(`OPML confirmation returning ${confirmed} refreshes the open subscriptions tab`, async t => {
+    const a = opmlRow('background'), release = Promise.withResolvers();
+    let posts = 0;
+    const { page, button, tab, reads, feeds } = await concurrentImports(t, [a], { confirm: async route => {
+      posts++; await release.promise;
+      a.status = confirmed;
+      return route.fulfill({ json: { success: true, data: { ...a, total: 1, ready: 0, imported: Number(confirmed === 'completed'), skipped: 0, failed: 0, items: [] } } });
+    } });
+    const sent = page.waitForRequest(`${origin}/api/opml/jobs/background/confirm`);
+    await button('确认导入').click(); await sent;
+    await tab('订阅').click();
+    const before = feeds.length;
+    const firstPoll = confirmed === 'running' && page.waitForResponse(`${origin}/api/opml/jobs/background`);
+    release.resolve();
+    if (firstPoll) { await firstPoll; a.status = 'completed'; }
+    await page.getByRole('checkbox', { name: '选择 background', exact: true }).waitFor();
+    assert.deepEqual(feeds.slice(before), [['background']]);
+    const atRest = reads.length;
+    await page.waitForTimeout(2100);
+    assert.equal(reads.length, atRest, 'no off-tab polling after completion');
+    await tab('OPML').click();
+    await page.getByText(/此任务曾新增 1 个订阅/).waitFor();
+    assert.equal(feeds.length, before + 1);
+    assert.equal(posts, 1);
+  });
+}
+
+regression('OPML background read failures can be retried on Subscriptions without reopening OPML', async t => {
+  const a = opmlRow('background', 'running');
+  const { page, button, tab, reads, feeds, unavailable } = await concurrentImports(t, [a], { failures: ['background'] });
+  const before = feeds.length;
+  unavailable.add('background');
+  await tab('订阅').click();
+  const retry = button('重新读取导入任务');
+  await retry.waitFor();
+  const paused = reads.length;
+  await page.waitForTimeout(2100);
+  assert.equal(reads.length, paused);
+  unavailable.clear(); a.status = 'completed';
+  await retry.click();
+  await page.getByRole('checkbox', { name: '选择 background', exact: true }).waitFor();
+  await retry.waitFor({ state: 'hidden' });
+  assert.deepEqual(feeds.slice(before), [['background']]);
+});
+
+regression('OPML background catalogue failure retries a snapshot without polling terminal jobs', async t => {
+  const a = opmlRow('background', 'running');
+  const { page, button, tab, reads } = await concurrentImports(t, [a]);
+  let attempts = 0;
+  await page.route(`${origin}/api/feeds`, route => route.fulfill({ json: ++attempts === 1 ? { success: false } :
+    { success: true, data: [{ id: a.id, title: a.id, feedUrl: 'https://example.test/background', folderId: null }] } }));
+  await tab('订阅').click();
+  a.status = 'completed';
+  const retry = button('刷新管理列表');
+  await retry.waitFor();
+  const atRest = reads.length;
+  await page.waitForTimeout(2100);
+  assert.equal(attempts, 1);
+  await retry.click();
+  await page.getByRole('checkbox', { name: '选择 background', exact: true }).waitFor();
+  assert.equal(reads.length, atRest);
+  await tab('OPML').click();
+  await page.getByText(/此任务曾新增 1 个订阅/).waitFor();
+  assert.equal(attempts, 2, 'manual refresh is acknowledged on re-entry');
+});
+
+regression('OPML background reads are cancelled when the catalogue closes', async t => {
+  const { page, button, tab } = await concurrentImports(t, [opmlRow('background', 'running')]);
+  const endpoint = `${origin}/api/opml/jobs/background`, release = Promise.withResolvers();
+  let polls = 0;
+  await page.route(endpoint, async route => {
+    polls++; await release.promise;
+    return route.fulfill({ json: { success: true, data: { ...opmlRow('background', 'completed'), imported: 1 } } });
+  });
+  const waiting = page.waitForRequest(endpoint);
+  await tab('订阅').click();
+  const poll = await waiting;
+  const cancelled = page.waitForEvent('requestfailed', request => request === poll);
+  await button('返回阅读器').click();
+  release.resolve(); await cancelled;
+  await button(second).waitFor();
+  await page.waitForTimeout(2100);
+  assert.equal(polls, 1, 'teardown cancels the read and schedules no further work');
+});
+
+async function pickOpml(page, button, name, xml) {
+  const picked = page.waitForEvent('filechooser');
+  await button('选择 OPML 文件').click();
+  await (await picked).setFiles({ name, mimeType: 'application/xml', buffer: Buffer.from(xml) });
+}
+
+regression('OPML invalid upload preserves the selection and does not stop its import', async t => {
+  const a = { ...opmlRow('selected', 'running'), total: 3 };
+  const { page, button, feeds } = await concurrentImports(t, [opmlRow('newest'), a]);
+  await button('selected.opml · 导入中').click();
+  const detail = page.getByText(/^共 3 项/);
+  await detail.waitFor();
+  const before = feeds.length;
+  await pickOpml(page, button, 'empty.opml', '');
+  const invalid = page.getByText(/文件内容为空/);
+  await invalid.waitFor();
+  assert.ok(await detail.isVisible(), 'invalid file does not replace the selected detail');
+  a.status = 'completed';
+  await page.getByText(/已新增 1 个订阅，订阅列表已刷新/).waitFor();
+  assert.ok(await invalid.isVisible(), 'polling does not erase the upload error');
+  assert.deepEqual(feeds.slice(before), [['selected']]);
+});
+
+for (const fails of [false, true]) {
+  regression(`OPML local preview reconciles external previews with history ${fails ? 'retried' : 'available'}`, async t => {
+    const rows = previews(20);
+    const { page, button, unavailable } = await concurrentImports(t, rows, { failures: ['history'] });
+    rows.unshift(opmlRow('external'));
+    if (fails) unavailable.add('history');
+    let posts = 0;
+    await page.route(`${origin}/api/opml/preview?*`, route => {
+      posts++;
+      const local = { ...opmlRow('local'), total: 7, ready: 1, imported: 0, skipped: 0, failed: 0, items: [] };
+      rows.unshift(local);
+      return route.fulfill({ json: { success: true, data: local } });
+    });
+    await pickOpml(page, button, 'local.opml', '<opml><body/></opml>');
+    const detail = page.getByText(/^共 7 项/);
+    await detail.waitFor();
+    if (fails) {
+      await page.getByText('历史暂不可用').waitFor();
+      unavailable.clear();
+      await button('重新读取任务').click();
+    }
+    await button('external.opml · 待确认').waitFor();
+    assert.ok(await detail.isVisible());
+    assert.deepEqual(await page.getByRole('button', { name: /\.opml ·/ }).allTextContents(), rows.slice(0, 20).map(row => `${row.fileName} · 待确认`));
+    assert.equal(posts, 1);
+  });
+}
 
 function neverOpened(calls) {
   assert.deepEqual(calls.filter(call => !call.startsWith('GET ') || /^GET \/api\/articles\/(?!search$)/.test(call)), [],

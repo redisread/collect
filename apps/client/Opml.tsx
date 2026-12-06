@@ -5,188 +5,227 @@ import { OpmlRequestError, opmlRequest, readOpmlFile, type ImportJob, type Impor
 import { Action } from "./Action";
 
 const labels = { preview: "待确认", running: "导入中", completed: "已完成", ready: "可新增", pending: "待处理", processing: "抓取中", imported: "已新增", skipped: "跳过", failed: "失败" };
+const message = (cause: unknown) => cause instanceof Error ? cause.message : "导入任务读取失败";
+const expired = (cause: unknown) => cause instanceof OpmlRequestError && cause.status === 401;
 
-type RefreshImports = (jobIds: string[]) => Promise<boolean>;
-type Active = "confirming" | "verify" | "running";
-// Each mounted subscriptions catalogue owns its watches, including across OPML tab changes.
-const catalogueWatches = new WeakMap<RefreshImports, { active: Map<string, Active>; pending: Set<string> }>();
-
-export function Opml(props: { onImported?: RefreshImports; onExpired: () => void }) {
-  const owner = props.onImported;
-  const watch = (owner && catalogueWatches.get(owner)) ?? { active: new Map<string, Active>(), pending: new Set<string>() };
-  if (owner) catalogueWatches.set(owner, watch);
-  const jobs = signal<ImportSummary[]>([]);
-  const current = signal<ImportJob | null>(null);
-  const error = signal("");
-  const guidance = signal("");
-  const busy = signal(false);
-  const details = signal(false);
-  let selectedId = "";
+// One controller per mounted catalogue. The OPML tab owns its selection, not the import's lifetime.
+export function createOpmlController(onExpired: () => void, onImported?: (ids: string[]) => Promise<boolean>) {
+  const active = new Map<string, "confirming" | "verify" | "running">();
+  const pending = new Set<string>();
   const failedReads = new Map<string, string>();
-  let retry: () => void = () => history();
+  const jobs = signal<ImportSummary[]>([]), current = signal<ImportJob | null>(null);
+  const error = signal(""), guidance = signal(""), busy = signal(false);
+  const failedRefresh = signal(new Set<string>());
+  let selectedId = "", actionError = "", historyError = "";
+  let visible = false, needsHistory = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const lifetime = new AbortController();
-  cleanup(() => { lifetime.abort(); clearTimeout(timer); });
+  let reads = new AbortController();
+  function stop() { lifetime.abort(); reads.abort(); clearTimeout(timer); }
+  cleanup(stop);
 
   function observe(row: ImportSummary, imported?: number) {
-    if (row.status === "running") watch.active.set(row.id, "running");
-    else if (row.status === "completed" || (imported !== undefined && watch.active.get(row.id) === "verify")) watch.active.delete(row.id);
-    if (owner && row.status === "completed") {
-      // Summaries have no counts; a detail can rule out a catalogue change.
-      if (imported === 0) watch.pending.delete(row.id);
-      else watch.pending.add(row.id);
+    if (row.status === "running") active.set(row.id, "running");
+    else if (row.status === "completed" || (imported !== undefined && active.get(row.id) === "verify")) active.delete(row.id);
+    if (onImported && row.status === "completed") {
+      if (imported === 0) pending.delete(row.id); // Only a detail has counts.
+      else pending.add(row.id);
     }
   }
 
-  async function reconcileImports() {
-    if (!owner || !watch.pending.size) return;
-    const ids = [...watch.pending];
-    const refreshed = await owner(ids);
-    if (refreshed) for (const id of ids) watch.pending.delete(id);
+  async function reconcile() {
+    if (!onImported) return;
+    const ids = [...pending];
+    if (!ids.length) { if (failedRefresh().size) failedRefresh.set(new Set()); return; }
+    if (ids.every(id => failedRefresh().has(id))) return false;
+    const refreshed = await onImported(ids);
+    if (lifetime.signal.aborted) return;
+    if (refreshed) for (const id of ids) pending.delete(id);
+    failedRefresh.set(new Set(refreshed ? [] : ids));
     return refreshed;
   }
 
-  async function perform(action: () => Promise<ImportJob | null>, created = false) {
+  function report(job: ImportJob, justCompleted: boolean, refreshed?: boolean) {
+    if (job.status !== "completed") return "";
+    if (!job.imported) return "此任务没有新增订阅。请查看条目明细，了解跳过或失败的原因。";
+    const result = `${justCompleted ? "已新增" : "此任务曾新增"} ${job.imported} 个订阅`;
+    if (refreshed === undefined) return result + "。请返回阅读器查看当前订阅，必要时刷新列表。";
+    return result + (!refreshed ? "，但订阅列表尚未刷新。请返回阅读器刷新后查看。"
+      : justCompleted ? "，订阅列表已刷新。可前往「订阅」查看。" : "。可前往「订阅」查看当前列表。");
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    if (lifetime.signal.aborted || busy()) return;
+    error.set([actionError, historyError, ...new Set(failedReads.values())].filter(Boolean).join("\n"));
+    if (needsHistory) { needsHistory = false; void history(); return; }
+    const ids = [...active.keys()].filter(id => !failedReads.has(id));
+    if (!ids.length && (visible || ![...pending].some(id => !failedRefresh().has(id)))) return;
+    timer = setTimeout(() => visible && !historyError && ids.some(id => id !== selectedId)
+      ? history() : perform(signal => readIds(ids, signal)), 1800);
+  }
+
+  async function perform(action: (signal: AbortSignal) => Promise<ImportJob | null>) {
     if (busy() || lifetime.signal.aborted) return;
     clearTimeout(timer);
-    busy.set(true); error.set("");
+    const signal = reads.signal;
+    busy.set(true);
     try {
-      const job = await action();
-      if (lifetime.signal.aborted) return;
-      if (!job) { await reconcileImports(); return; }
+      const job = await action(signal);
+      if (signal.aborted) return;
       const previous = current();
-      const justCompleted = previous?.id === job.id && previous.status !== "completed";
-      guidance.set(""); current.set(job); selectedId = job.id; retry = () => show(job.id);
-      jobs.update(rows => created ? [job, ...rows].slice(0, 20) : rows.map(row => row.id === job.id ? job : row));
-      observe(job, job.imported);
-      const refreshed = await reconcileImports();
-      if (lifetime.signal.aborted) return;
-      if (job.status === "completed") {
-        if (!job.imported) {
-          guidance.set("此任务没有新增订阅。请查看条目明细，了解跳过或失败的原因。");
-        } else {
-          const result = `${justCompleted ? "已新增" : "此任务曾新增"} ${job.imported} 个订阅`;
-          if (refreshed === undefined) {
-            guidance.set(result + "。请返回阅读器查看当前订阅，必要时刷新列表。");
-          } else {
-            const next = !refreshed ? "，但订阅列表尚未刷新。请返回阅读器刷新后查看。"
-              : justCompleted ? "，订阅列表已刷新。可前往「订阅」查看。" : "。可前往「订阅」查看当前列表。";
-            guidance.set(result + next);
-          }
-        }
+      if (job) {
+        current.set(job); selectedId = job.id;
+        jobs.update(rows => rows.map(row => row.id === job.id ? job : row));
+        observe(job, job.imported);
       }
+      const refreshed = await reconcile();
+      if (job && !signal.aborted) guidance.set(report(job, previous?.id === job.id && previous.status !== "completed", refreshed));
     } catch (cause) {
       if (lifetime.signal.aborted) return;
-      if (cause instanceof OpmlRequestError && cause.status === 401) { lifetime.abort(); props.onExpired(); }
-      else error.set(cause instanceof Error ? cause.message : "导入任务读取失败");
+      if (expired(cause) && !signal.aborted) { stop(); onExpired(); }
+      else if (!signal.aborted) actionError = message(cause);
     } finally {
-      if (!lifetime.signal.aborted) {
-        busy.set(false);
-        if (!error()) {
-          if (failedReads.size) {
-            error.set([...failedReads.values()][0]);
-            retry = retryFailed;
-          }
-          const active = [...watch.active.keys()].filter(id => !failedReads.has(id));
-          if (active.some(id => id !== selectedId)) timer = setTimeout(history, 1800);
-          else if (active.length) timer = setTimeout(() => show(selectedId), 1800);
+      if (!lifetime.signal.aborted) { busy.set(false); schedule(); }
+    }
+  }
+
+  async function readIds(ids: string[], signal: AbortSignal) {
+    let detail: ImportJob | null = null;
+    for (const id of ids) {
+      if (failedReads.has(id) || active.get(id) === "confirming") continue;
+      try {
+        const job = await opmlRequest<ImportJob>("/jobs/" + encodeURIComponent(id), { signal });
+        if (signal.aborted) return null;
+        if (id === selectedId) detail = job;
+        else observe(job, job.imported);
+      } catch (cause) {
+        if (signal.aborted || expired(cause)) throw cause;
+        if (cause instanceof OpmlRequestError && cause.status === 404) {
+          active.delete(id);
+          if (id !== selectedId) continue;
         }
+        failedReads.set(id, message(cause));
       }
     }
+    return detail;
+  }
+
+  async function loadHistory(signal: AbortSignal) {
+    try {
+      const recent = await opmlRequest<ImportSummary[]>("/jobs", { signal });
+      if (signal.aborted) return;
+      jobs.set(recent); historyError = "";
+      for (const row of recent) {
+        observe(row);
+        if (row.id !== selectedId && (row.status !== "preview" || !active.has(row.id))) failedReads.delete(row.id);
+      }
+      return recent;
+    } catch (cause) {
+      if (signal.aborted || expired(cause)) throw cause;
+      historyError = message(cause);
+    }
+  }
+
+  function history() {
+    return perform(async signal => {
+      const recent = await loadHistory(signal);
+      if (signal.aborted) return null;
+      selectedId ||= recent?.[0]?.id ?? "";
+      const ids = [...active.keys()].filter(id => {
+        const row = recent?.find(row => row.id === id);
+        return id !== selectedId && (!row || (active.get(id) === "verify" && row.status === "preview"));
+      });
+      const selected = current(), summary = recent?.find(row => row.id === selectedId);
+      if (selected && selected.status !== "running" && !active.has(selectedId) && (!summary || summary.status === selected.status)) {
+        if (selected.status === "completed") observe(selected, selected.imported);
+      } else if (selectedId) ids.push(selectedId);
+      return readIds(ids, signal);
+    });
+  }
+
+  function retry() {
+    if (busy()) return;
+    actionError = ""; error.set(""); failedRefresh.set(new Set());
+    const ids = [...failedReads.keys()];
+    failedReads.clear();
+    if (ids.length) return perform(signal => readIds(ids, signal)); // Independent of the history endpoint.
+    if (visible) return history();
+    return perform(signal => readIds([...active.keys()], signal));
   }
 
   function show(id: string) {
     if (busy()) return;
-    if (!watch.active.has(selectedId)) failedReads.delete(selectedId);
-    selectedId = id; failedReads.delete(id);
-    retry = () => show(id);
+    if (!active.has(selectedId)) failedReads.delete(selectedId);
+    selectedId = id; failedReads.delete(id); actionError = "";
     if (current()?.id !== id) current.set(null);
-    void perform(() => readDetail(id));
-  }
-
-  async function readDetail(id: string) {
-    if (failedReads.has(id) || watch.active.get(id) === "confirming") return null;
-    try { return await opmlRequest<ImportJob>("/jobs/" + encodeURIComponent(id), { signal: lifetime.signal }); }
-    catch (cause) {
-      if (lifetime.signal.aborted || (cause instanceof OpmlRequestError && cause.status === 401)) throw cause;
-      if (cause instanceof OpmlRequestError && cause.status === 404) {
-        watch.active.delete(id);
-        if (id !== selectedId) return null;
-      }
-      failedReads.set(id, cause instanceof Error ? cause.message : "导入任务读取失败");
-      return null;
-    }
-  }
-
-  function retryFailed() {
-    const rereadSelected = failedReads.has(selectedId);
-    failedReads.clear();
-    void history(rereadSelected);
-  }
-
-  function history(rereadSelected = false) {
-    return perform(async () => {
-      retry = () => history(rereadSelected);
-      const recent = await opmlRequest<ImportSummary[]>("/jobs", { signal: lifetime.signal });
-      if (lifetime.signal.aborted) return null;
-      jobs.set(recent);
-      selectedId ||= recent[0]?.id ?? "";
-      for (const row of recent) {
-        observe(row);
-        if (row.id !== selectedId && (row.status !== "preview" || !watch.active.has(row.id))) failedReads.delete(row.id);
-      }
-      for (const [id, state] of watch.active) {
-        if (id === selectedId || state === "confirming") continue;
-        const summary = recent.find(row => row.id === id);
-        if (summary && !(state === "verify" && summary.status === "preview")) continue;
-        const job = await readDetail(id);
-        if (lifetime.signal.aborted) return null;
-        if (job) observe(job, job.imported);
-      }
-      const selected = current(), summary = recent.find(row => row.id === selectedId);
-      if (!rereadSelected && selected && selected.status !== "running" && !watch.active.has(selectedId) && (!summary || summary.status === selected.status)) {
-        if (selected.status === "completed") observe(selected, selected.imported);
-        return null;
-      }
-      return selectedId ? readDetail(selectedId) : null;
-    });
+    return perform(signal => readIds([id], signal));
   }
 
   function preview() {
-    return perform(async () => {
+    return perform(async signal => {
       const [picked] = await Picker.pickFiles({ filters: [{ name: "OPML", extensions: ["opml", "xml"] }], maxSize: 2 * 1024 * 1024 });
-      if (lifetime.signal.aborted || !picked) return null;
-      current.set(null); selectedId = ""; retry = () => history();
+      if (signal.aborted || !picked) return null;
+      actionError = "";
       if (!picked.file) throw new Error("文件不能超过 2 MB");
       const xml = await readOpmlFile(picked.file);
-      if (lifetime.signal.aborted) return null;
-      return opmlRequest("/preview?fileName=" + encodeURIComponent(picked.name), { method: "POST", headers: { "Content-Type": "application/xml" }, body: xml });
-    }, true);
+      if (signal.aborted) return null;
+      const job = await opmlRequest<ImportJob>("/preview?fileName=" + encodeURIComponent(picked.name), { method: "POST", headers: { "Content-Type": "application/xml" }, body: xml, signal });
+      if (signal.aborted) return null;
+      selectedId = job.id; current.set(job); guidance.set("");
+      jobs.update(rows => [job, ...rows.filter(row => row.id !== job.id)].slice(0, 20));
+      await loadHistory(signal); // The new preview is selected even if reloading history fails.
+      return job;
+    });
   }
 
   function confirm() {
     const id = selectedId;
-    if (watch.active.has(id) || failedReads.has(id)) return show(id);
-    return perform(async () => {
-      // The mutation may finish after the tab unmounts. Its catalogue must verify the outcome by GET.
-      watch.active.set(id, "confirming");
-      retry = () => show(id);
-      try { return await opmlRequest<ImportJob>("/jobs/" + encodeURIComponent(id) + "/confirm", { method: "POST" }); }
-      catch (cause) {
-        if (lifetime.signal.aborted || (cause instanceof OpmlRequestError && cause.status === 401)) throw cause;
-        failedReads.set(id, cause instanceof Error ? cause.message : "请重新读取任务确认导入结果");
+    if (active.has(id) || failedReads.has(id)) return show(id);
+    return perform(async signal => {
+      active.set(id, "confirming"); actionError = "";
+      try {
+        const job = await opmlRequest<ImportJob>("/jobs/" + encodeURIComponent(id) + "/confirm", { method: "POST", signal: lifetime.signal });
+        if (signal.aborted && !lifetime.signal.aborted) { observe(job, job.imported); await reconcile(); }
+        return job;
+      } catch (cause) {
+        if (lifetime.signal.aborted) throw cause;
+        if (expired(cause)) { stop(); onExpired(); return null; }
+        if (!signal.aborted) failedReads.set(id, message(cause));
         return null;
-      } finally { if (watch.active.get(id) === "confirming") watch.active.set(id, "verify"); }
+      } finally { if (active.get(id) === "confirming") active.set(id, "verify"); }
     });
   }
 
-  void history();
+  function setVisible(next: boolean) {
+    if (lifetime.signal.aborted) return;
+    reads.abort(); reads = new AbortController();
+    visible = next; needsHistory = next;
+    if (next) failedRefresh.set(new Set());
+    selectedId = ""; current.set(null); jobs.set([]); guidance.set("");
+    actionError = ""; historyError = ""; failedReads.clear();
+    schedule();
+  }
+  function retryRefresh() {
+    if (!pending.size) return false;
+    if (!busy()) { failedRefresh.set(new Set()); void perform(async () => null); }
+    return true;
+  }
+  return { jobs, current, busy, error, guidance, show, retry, refreshFailed: () => failedRefresh().size > 0, retryRefresh, preview, confirm, setVisible };
+}
+
+export function Opml(props: { controller?: ReturnType<typeof createOpmlController>; onExpired: () => void }) {
+  const controller = props.controller ?? createOpmlController(props.onExpired);
+  const { jobs, current, busy, error, guidance, show, retry, preview, confirm } = controller;
+  const details = signal(false);
+  controller.setVisible(true);
+  cleanup(() => controller.setVisible(false));
   return <View style={{ gap: 12 }}>
     <Text style={{ color: foreground(), fontSize: 20, fontWeight: "bold" }}>OPML 导入与导出</Text>
     <Action primary label="选择 OPML 文件" onPress={preview} />
     <Link href={new URL("/api/opml", UrlScheme.url()!).href} accessibilityLabel="导出 OPML" style={{ minHeight: 44, justifyContent: "center" }}><Text style={{ color: foreground(), textDecorationLine: "underline" }}>导出 OPML</Text></Link>
     <If when={busy()}><Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>正在处理…</Text></If>
-    <If when={!!error()}><Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>{error()}</Text><Action label="重新读取任务" onPress={() => retry()} /></If>
+    <If when={!!error()}><Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>{error()}</Text><Action label="重新读取任务" onPress={retry} /></If>
     <Each of={jobs()}>{job => <Action label={job().fileName + " · " + labels[job().status]} onPress={() => show(job().id)} />}</Each>
     <If when={!!current()}>
       <Text style={{ color: foreground(), fontWeight: "bold" }}>{current()?.fileName} · {current() ? labels[current()!.status] : ""}</Text>

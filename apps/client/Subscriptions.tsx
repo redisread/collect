@@ -6,7 +6,7 @@ import { Choice, SectionTabs } from "./Choice";
 import { api, RequestError, type Feed, type Folder } from "./api";
 import type { ManageTab } from "./navigation";
 import { SmartGroups } from "./SmartGroups";
-import { Opml } from "./Opml";
+import { createOpmlController, Opml } from "./Opml";
 
 function Field(props: { label: string; value: string; onChange: (value: string) => void }) {
   return <Input accessibilityLabel={props.label} placeholder={props.label} value={props.value}
@@ -91,7 +91,7 @@ export function Subscriptions(props: { catalog?: SubscriptionCatalog; operations
   async function reload() {
     if (props.catalog) return;
     const [sources, groups] = await Promise.all([service.feeds(), service.folders()]);
-    fetched.set({ feeds: sources, folders: groups });
+    if (alive) fetched.set({ feeds: sources, folders: groups });
   }
   async function run(action: () => Promise<unknown>, mutation = true, confirmation?: AlertDialogOptions) {
     if (busy()) return false;
@@ -113,6 +113,7 @@ export function Subscriptions(props: { catalog?: SubscriptionCatalog; operations
       }
       return true;
     } catch (cause) {
+      if (!alive) return false;
       if (cause instanceof RequestError && cause.status === 401) props.onExpired();
       else error.set(cause instanceof Error ? cause.message : "操作失败，请重试");
       return false;
@@ -149,6 +150,7 @@ export function Subscriptions(props: { catalog?: SubscriptionCatalog; operations
     if (refreshed) for (const id of jobIds) refreshedImports.add(id);
     return refreshed;
   }
+  const imports = props.operations ? undefined : createOpmlController(props.onExpired, refreshAfterImport);
   return <View style={{ flex: 1, width: "100%", maxWidth: 760, alignSelf: "center", gap: 8 }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center" }}>
       <Text role="header" style={{ color: foreground(), fontSize: 24, fontWeight: "bold" }}>管理订阅</Text>
@@ -158,7 +160,8 @@ export function Subscriptions(props: { catalog?: SubscriptionCatalog; operations
       items={props.operations ? [{value:"feeds",title:"订阅"},{value:"folders",title:"文件夹"}] :
         [{value:"feeds",title:"订阅"},{value:"folders",title:"文件夹"},{value:"smart",title:"智能分组"},{value:"opml",title:"OPML"}]} />
     <If when={busy()}><Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>正在处理…</Text></If>
-    <If when={!!error()}><Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>{error()}</Text><Action label="刷新管理列表" onPress={() => run(reload, false)} /></If>
+    <If when={!!error() || !!imports?.refreshFailed()}><Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>{error() || "订阅列表尚未刷新，请重试。"}</Text><Action label="刷新管理列表" onPress={() => { if (!imports?.retryRefresh()) void run(reload, false); }} /></If>
+    <If when={props.tab !== "opml" && !!imports?.error()}><Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>{imports?.error()}</Text><Action label="重新读取导入任务" onPress={() => imports?.retry()} /></If>
     <Scroll style={{ flex: 1 }}><View style={{ gap: 16, paddingBottom: 16 }}>
       <If when={props.tab === "feeds"}>
         <Field label="订阅地址" value={url()} onChange={v => url.set(v)} />
@@ -252,7 +255,7 @@ export function Subscriptions(props: { catalog?: SubscriptionCatalog; operations
         </View>}</Each>
       </If>
       <If when={props.tab === "smart"}><SmartGroups feeds={feeds()} onExpired={props.onExpired} /></If>
-      <If when={props.tab === "opml"}><Opml onExpired={props.onExpired} onImported={refreshAfterImport} /></If>
+      <If when={props.tab === "opml"}><Opml onExpired={props.onExpired} controller={imports} /></If>
     </View></Scroll>
   </View>;
 }
