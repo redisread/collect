@@ -117,17 +117,20 @@ function App() {
       call<Collection<Feed>>("subscription", {operation: "feeds"}),
       call<Collection<Folder>>("subscription", {operation: "folders"}),
     ]);
-    feeds.set(feedList.data.filter(feed => !feed.unsubscribedAt));
-    folders.set(folderList.data);
-    if (open) directoryOpen.set(true);
     const selectedFolder = selectedFolderId();
     const folderMissing = selectedFolder !== null && selectedFolder !== ""
       && !folderList.data.some(folder => folder.id === selectedFolder);
-    if (!folderMissing) return false;
-    if (feedList.offline || folderList.offline) {
+    // An incomplete offline catalog cannot confirm deletion. Keep the last
+    // confirmed directory visible so its title matches the retained scope.
+    if (folderMissing && (feedList.offline || folderList.offline)) {
+      if (open) directoryOpen.set(true);
       message.set("文件夹信息未确认，已保留当前筛选");
       return false;
     }
+    feeds.set(feedList.data.filter(feed => !feed.unsubscribedAt));
+    folders.set(folderList.data);
+    if (open) directoryOpen.set(true);
+    if (!folderMissing) return false;
     selectedFolderId.set(null);
     selectedFeedId.set("");
     rows.set([]);
