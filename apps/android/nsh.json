@@ -4,6 +4,6 @@
   "entry": "App.tsx",
   "capabilities": {
     "network": { "http": [{ "host": "*", "schemes": ["https"], "methods": ["GET"] }] },
-    "host": ["session", "login", "logout", "articles", "article", "change", "sync", "subscription", "openLink"]
+    "host": ["session", "login", "logout", "articles", "article", "change", "progress", "sync", "subscription", "openLink"]
   }
 }

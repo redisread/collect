@@ -70,7 +70,20 @@ final class ReaderService {
                         updates.put(row);
                     } catch (IOException offline) { break; }
                 }
-                return new JSONObject().put("rows", updates).put("pending", !library.pending().isEmpty());
+                JSONArray progress = new JSONArray();
+                for (String id : library.pendingProgress()) {
+                    OfflineLibrary.Progress intent = library.progress(id);
+                    if (intent == null) continue;
+                    try {
+                        JSONObject row = request("PUT", "/api/articles/" + Uri.encode(id) + "/progress?view=progress", token,
+                                new JSONObject().put("progress", intent.value)).getJSONObject("data");
+                        library.reconcileProgress(id, intent.revision, row);
+                        progress.put(row);
+                    } catch (IOException unavailable) { break; }
+                }
+                return new JSONObject().put("rows", updates).put("progress", progress)
+                        .put("pending", !library.pending().isEmpty())
+                        .put("progressPending", !library.pendingProgress().isEmpty());
             }
             if (action.equals("articles")) {
                 String after = args.optString("after");
@@ -81,6 +94,18 @@ final class ReaderService {
             if (id.isEmpty() || id.equals(".") || id.equals("..")) throw new Failure("无效的文章");
             String path = "/api/native/articles/" + Uri.encode(id);
             if (action.equals("article")) return library.overlay(fetchCached(library, "article", id, path, token));
+            if (action.equals("progress")) {
+                int value = Math.max(0, Math.min(100, args.getInt("value")));
+                OfflineLibrary.Progress intent = library.enqueueProgress(id, value);
+                try {
+                    JSONObject row = request("PUT", "/api/articles/" + Uri.encode(id) + "/progress?view=progress", token,
+                            new JSONObject().put("progress", value)).getJSONObject("data");
+                    library.reconcileProgress(id, intent.revision, row);
+                    return row.put("progressPending", !library.pendingProgress().isEmpty());
+                } catch (IOException unavailable) {
+                    return new JSONObject().put("id", id).put("readingProgress", value).put("progressPending", true);
+                }
+            }
             if (!action.equals("change")) throw new Failure("未知操作");
             String field = args.getString("field");
             if (!field.equals("isStarred") && !field.equals("isRead")) throw new Failure("无效的操作");
