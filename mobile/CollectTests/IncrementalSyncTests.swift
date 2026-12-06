@@ -124,6 +124,9 @@ private actor AddedFeedTransport: HTTPTransport {
     let result: Any
     switch (request.httpMethod, url.path) {
     case ("POST", "/api/feeds"):
+      if let body = request.httpBody, let fields = try JSONSerialization.jsonObject(with: body) as? [String: String] {
+        added["folderId"] = fields["folderId"]
+      }
       if failingPage == 2 { added["unreadCount"] = 7 }
       result = added
     case (_, "/api/native/articles"):
@@ -150,12 +153,10 @@ private actor AddedFeedTransport: HTTPTransport {
 extension IncrementalSyncTests {
   @Test(arguments: [1, 2]) @MainActor func addedFeedCountSurvivesInterruptedPagesAndRepairsOnSync(failingPage: Int) async throws {
     let transport = AddedFeedTransport(failingPage: failingPage)
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     func reopen() throws -> LibraryStore {
-      let container = try ModelContainer(for: Schema(versionedSchema: CollectSchema.self),
-        configurations: ModelConfiguration(url: directory.appendingPathComponent("library.store")))
+      let container = try diskContainer(directory.appendingPathComponent("library.store"))
       return try makeStore(transport, container: container)
     }
     let initial = try reopen()
@@ -197,6 +198,166 @@ extension IncrementalSyncTests {
     await recovered.sync()
     #expect(await transport.requestedPages() == Array(1...failingPage) + Array(1...failingPage) + [1, 2])
     #expect(await transport.requestedCursors() == ["0", "1", "2", "2"])
+    await initial.cacheTask?.value
+    await restarted.cacheTask?.value
+    await recovered.cacheTask?.value
+  }
+}
+
+private actor FolderReceiptTransport: HTTPTransport {
+  let added: AddedFeedTransport
+  let folderRequest = AsyncStream<Void>.makeStream()
+  let folderResponse = AsyncStream<Void>.makeStream()
+  let emptyFolder: Bool
+  var bodyAvailable = false
+  func allowBody() { bodyAvailable = true }
+
+  init(failingPage: Int) {
+    added = AddedFeedTransport(failingPage: failingPage)
+    emptyFolder = failingPage == 1
+  }
+
+  func send(_ request: URLRequest) async throws -> (Data, Int) {
+    let url = request.url!
+    let saved: [String: Any] = ["id": "saved", "feedId": "feed", "title": "Saved story",
+      "url": "https://example.test/saved", "isRead": true, "isReadLater": true,
+      "readVersion": 1, "starVersion": 0, "laterVersion": 1, "progressVersion": 0]
+    let result: [String: Any]
+    switch url.path {
+    case "/api/folders/test-folder/mark-all-read":
+      folderRequest.continuation.yield(())
+      for await _ in folderResponse.stream { break }
+      let rows = (0..<(emptyFolder ? 0 : 7)).map { index in
+        ["id": "added-\(index+1)", "feedId": "added", "title": "Story", "url": "https://example.test/story",
+         "isRead": true, "readVersion": 1, "starVersion": 0, "laterVersion": 0, "progressVersion": 0] as [String: Any]
+      }
+      result = ["folderId": "test-folder", "articles": rows]
+    case "/api/native/sync" where url.query == "after=1":
+      result = ["cursor": 2, "hasMore": false, "articles": [saved], "folders": [], "deleted": [], "feeds": []]
+    case "/api/native/articles/added-1" where request.httpMethod == "PATCH":
+      let fields = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
+      guard fields?["version"] as? Int == 1, fields?["value"] as? Bool == false else { throw URLError(.badServerResponse) }
+      result = ["id": "added-1", "feedId": "added", "title": "Story", "url": "https://example.test/story",
+        "isRead": false, "readVersion": 2, "starVersion": 0, "laterVersion": 0, "progressVersion": 0]
+    case "/api/native/articles/saved":
+      guard bodyAvailable else { throw URLError(.notConnectedToInternet) }
+      result = saved.merging(["content": "<p>Saved for offline reading</p>"]) { _, new in new }
+    default: return try await added.send(request)
+    }
+    return (try JSONSerialization.data(withJSONObject: ["success": true, "data": result]), 200)
+  }
+}
+
+extension IncrementalSyncTests {
+  private func temporaryDirectory() throws -> URL {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    return directory
+  }
+
+  @MainActor private func diskContainer(_ url: URL) throws -> ModelContainer {
+    try ModelContainer(for: Schema(versionedSchema: CollectSchema.self), configurations: ModelConfiguration(url: url))
+  }
+
+  @MainActor private func addInterruptedFeed(_ transport: FolderReceiptTransport, container: ModelContainer? = nil) async throws -> LibraryStore {
+    let store = try makeStore(transport, container: container)
+    await store.sync()
+    _ = try await ReaderServices(store: store, owner: "owner").subscription([
+      "operation": "addFeed", "url": "https://example.test/rss", "folderId": "test-folder",
+    ])
+    return store
+  }
+
+  @Test(arguments: [1, 2]) @MainActor func folderReceiptResolvesIncompleteCount(failingPage: Int) async throws {
+    let transport = FolderReceiptTransport(failingPage: failingPage)
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("library.store")
+    let store = try await addInterruptedFeed(transport, container: diskContainer(url))
+    #expect(store.subscriptionFeeds.first { $0.id == "added" }?.unreadCount == (failingPage == 1 ? nil : 7))
+    let receipt = Task { try await store.markFolderRead("test-folder") }
+    for await _ in transport.folderRequest.stream { break }
+    transport.folderResponse.continuation.yield(())
+    try await receipt.value
+    await store.cacheTask?.value
+    let restarted = try makeStore(transport, container: diskContainer(url))
+    try restarted.reloadLocal()
+    let added = try #require(restarted.subscriptionFeeds.first { $0.id == "added" })
+    #expect(added.unreadCount == 0)
+    #expect(restarted.subscriptionFeeds.first { $0.id == "feed" }?.unreadCount == 1)
+  }
+
+  @Test(arguments: [false, true]) @MainActor func pendingUnreadSurvivesFolderReceipt(hasBaseline: Bool) async throws {
+    let transport = FolderReceiptTransport(failingPage: 2)
+    let store = try await addInterruptedFeed(transport)
+    if !hasBaseline {
+      let catalog = try #require(store.container.mainContext.fetch(FetchDescriptor<CachedCatalog>()).first)
+      catalog.syncCursor = nil
+      try store.container.mainContext.save()
+      try store.reloadLocal()
+    }
+    let receipt = Task { try await store.markFolderRead("test-folder") }
+    for await _ in transport.folderRequest.stream { break }
+    try store.saveChange("added-1", field: .isRead, value: 1)
+    try store.saveChange("added-1", field: .isRead, value: 0)
+    let replayStarted = AsyncStream<Void>.makeStream()
+    let replay = Task { @MainActor in
+      replayStarted.continuation.yield(())
+      await store.uploadPending()
+    }
+    for await _ in replayStarted.stream { break }
+    transport.folderResponse.continuation.yield(())
+    try await receipt.value
+    await replay.value
+    try store.reloadLocal()
+    #expect(try store.container.mainContext.fetchCount(FetchDescriptor<PendingChange>()) == 0)
+    #expect(store.conflicts.isEmpty)
+    #expect(store.subscriptionFeeds.first { $0.id == "added" }?.unreadCount == 1)
+  }
+
+  @Test(arguments: [false, true]) @MainActor func changedCatalogDuringFolderReceipt(moved: Bool) async throws {
+    let transport = FolderReceiptTransport(failingPage: 2)
+    let store = try await addInterruptedFeed(transport)
+    let receipt = Task { try await store.markFolderRead("test-folder") }
+    for await _ in transport.folderRequest.stream { break }
+    var update = try #require(store.feeds.first { $0.id == "added" })
+    if moved {
+      update.folderId = nil
+      update.unreadCount = 4
+    } else {
+      update.title = "Renamed"
+      update.unreadCount = nil
+    }
+    try store.applyFeed(update)
+    transport.folderResponse.continuation.yield(())
+    try await receipt.value
+    try store.reloadLocal()
+    let visible = try #require(store.subscriptionFeeds.first { $0.id == "added" })
+    #expect(visible.unreadCount == (moved ? 4 : nil))
+  }
+
+  @Test(arguments: [false, true]) @MainActor func failedFeedRepairStillCachesSavedBody(unchangedSync: Bool) async throws {
+    let transport = FolderReceiptTransport(failingPage: 1)
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("library.store")
+    let initial = try await addInterruptedFeed(transport, container: diskContainer(url))
+    await initial.cacheTask?.value
+    let store = try makeStore(transport, container: diskContainer(url))
+    try store.reloadLocal()
+    if unchangedSync {
+      await store.sync()
+      await store.cacheTask?.value
+      #expect(store.records["saved"]?.bodyHTML == nil)
+    }
+    await transport.allowBody()
+    await store.sync()
+    #expect(store.articles.first { $0.id == "saved" }?.isReadLater == true)
+    await store.cacheTask?.value
+    let offline = try makeStore(OfflineTransport(), container: diskContainer(url))
+    try offline.reloadLocal()
+    #expect(offline.records["saved"]?.bodyHTML == "<p>Saved for offline reading</p>")
+    #expect(try #require(offline.feeds.first { $0.id == "added" }).metadataIncomplete == true)
   }
 }
 

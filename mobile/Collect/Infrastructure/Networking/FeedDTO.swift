@@ -9,13 +9,14 @@ struct FeedDTO: Codable, Identifiable, Sendable, Equatable {
   var folderId: String?
   var feedUrl: String
   var unreadCount: Int?
-  // Local state in CachedCatalog.feeds. Older catalog JSON and server responses omit it.
+  // Local override of account-wide coverage. A full folder receipt can establish coverage before initial sync.
   var metadataIncomplete: Bool?
 
-  func preservingIncompleteLoad(from previous: FeedDTO?) -> Self {
-    guard unsubscribedAt == nil, previous?.metadataIncomplete == true else { return self }
+  func preservingMetadataCoverage(from previous: FeedDTO?) -> Self {
+    guard unsubscribedAt == nil, previous?.unsubscribedAt == nil,
+      let coverage = previous?.metadataIncomplete else { return self }
     var updated = self
-    updated.metadataIncomplete = true
+    updated.metadataIncomplete = metadataIncomplete ?? coverage
     updated.unreadCount = unreadCount ?? previous?.unreadCount
     return updated
   }
