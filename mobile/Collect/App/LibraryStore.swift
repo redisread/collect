@@ -14,11 +14,13 @@ final class LibraryStore {
   var activeFeeds: [FeedDTO] { feeds.filter { $0.unsubscribedAt == nil } }
   private var unreadByFeed: [String: Int]?
   var subscriptionFeeds: [FeedDTO] {
-    guard let unreadByFeed else { return activeFeeds }
-    return activeFeeds.map { feed in
-      var feed = feed
-      feed.unreadCount = unreadByFeed[feed.id, default: 0]
-      return feed
+    activeFeeds.map { feed in
+      var result = feed
+      if feed.metadataIncomplete != true, let unreadByFeed {
+        result.unreadCount = unreadByFeed[feed.id, default: 0]
+      }
+      result.metadataIncomplete = nil
+      return result
     }
   }
   private(set) var catalogRevision = 0
@@ -121,7 +123,7 @@ final class LibraryStore {
       folders = []
       conflicts = []
     }
-    // A committed sync cursor means all metadata pages for this owner are present.
+    // The cursor covers the account baseline. Newly added feeds also need their own final page.
     unreadByFeed = cachedCatalog?.syncCursor == nil ? nil : counts
     articles = values.sorted { left, right in
       let leftDate = left.publicationDate
@@ -338,6 +340,7 @@ final class LibraryStore {
       }
       if unchanged, !rebuilding {
         status = "已是最新"
+        try await repairAddedFeeds(saved)
         cacheArticles(saved)
         return
       }
@@ -351,8 +354,11 @@ final class LibraryStore {
           retainedIDs.insert(article.id)
         }
         for feed in page.feeds {
-          newFeeds.removeAll { $0.id == feed.id }
-          newFeeds.append(feed)
+          if let index = newFeeds.firstIndex(where: { $0.id == feed.id }) {
+            newFeeds[index] = feed.preservingIncompleteLoad(from: newFeeds[index])
+          } else {
+            newFeeds.append(feed)
+          }
         }
         for folder in page.folders {
           newFolders.removeAll { $0.id == folder.id }
@@ -388,14 +394,18 @@ final class LibraryStore {
       catalog.syncCursor = cursor
       // Cursor and data commit together, so a failed/interrupted pull can be safely replayed.
       try context.save()
+      catalogGeneration += 1
       try reloadLocal()
       status = "同步完成 · \(count) 篇变化"
+      try await repairAddedFeeds(saved)
       cacheArticles(saved)
     } catch is CancellationError {
+      guard session?.token == saved.token else { return }
       context.rollback()
       try? reloadLocal()
       status = "同步已暂停"
     } catch {
+      guard session?.token == saved.token else { return }
       context.rollback()
       try? reloadLocal()
       self.error = error.localizedDescription
@@ -630,8 +640,9 @@ final class LibraryStore {
   func applyFeed(_ feed: FeedDTO) throws {
     guard let owner = session?.account.id else { return }
     catalogGeneration += 1
+    let updated = feed.preservingIncompleteLoad(from: feeds.first { $0.id == feed.id })
     feeds.removeAll { $0.id == feed.id }
-    feeds.append(feed)
+    feeds.append(updated)
     feeds.sort { ($0.sortOrder ?? 0, $0.id) < ($1.sortOrder ?? 0, $1.id) }
     let value = try catalog(owner) ?? makeCatalog(owner)
     value.feeds = try JSONEncoder().encode(feeds)
@@ -679,8 +690,9 @@ final class LibraryStore {
     guard let owner = session?.account.id else { return }
     catalogGeneration += 1
     for feed in response.feeds {
+      let updated = feed.preservingIncompleteLoad(from: feeds.first { $0.id == feed.id })
       feeds.removeAll { $0.id == feed.id }
-      feeds.append(feed)
+      feeds.append(updated)
     }
     feeds.sort { ($0.sortOrder ?? 0, $0.id) < ($1.sortOrder ?? 0, $1.id) }
     let retained = Set((response.articles ?? []).map(\.id))
@@ -713,6 +725,44 @@ final class LibraryStore {
     try reloadLocal()
   }
 
+  private func repairAddedFeeds(_ saved: SavedSession) async throws {
+    var failure: Error?
+    for feed in activeFeeds where feed.metadataIncomplete == true {
+      do { try await loadFeedMetadata(feed.id, saved: saved) }
+      catch is CancellationError { throw CancellationError() }
+      catch { failure = error }
+    }
+    if let failure { throw failure }
+  }
+
+  private func loadFeedMetadata(_ id: String, saved: SavedSession) async throws {
+    let generation = catalogGeneration
+    var after: String?
+    repeat {
+      try Task.checkCancellation()
+      var query = URLComponents()
+      query.queryItems = [URLQueryItem(name: "feedId", value: id)]
+      if let after { query.queryItems?.append(URLQueryItem(name: "after", value: after)) }
+      let page: ArticlePage = try await api.request(
+        "/api/native/articles?" + (query.percentEncodedQuery ?? ""), token: saved.token)
+      guard session?.token == saved.token else { throw CancellationError() }
+      guard let index = feeds.firstIndex(where: { $0.id == id && $0.metadataIncomplete == true }) else { return }
+      guard generation == catalogGeneration else { throw CancellationError() }
+      for article in page.articles { try mergeArticle(article, owner: saved.account.id) }
+      after = page.next
+      if after == nil {
+        var complete = feeds
+        complete[index].metadataIncomplete = nil
+        guard let catalog = try catalog(saved.account.id) else { throw CancellationError() }
+        catalog.feeds = try JSONEncoder().encode(complete)
+      }
+      // Partial pages stay available offline. Only the final page and its completion marker commit together.
+      try context.save()
+    } while after != nil
+    catalogGeneration += 1
+    try reloadLocal()
+  }
+
   func command(_ path: String, method: String, fields: [String: String] = [:]) async throws {
     if method == "DELETE", path.hasPrefix("/api/feeds/") {
       try await unsubscribe([String(path.split(separator: "/").last!)])
@@ -729,29 +779,21 @@ final class LibraryStore {
     catalogGeneration += 1
     let id = path.split(separator: "/").last.map(String.init) ?? ""
     if path.hasPrefix("/api/feeds") {
-      do {
-        let result = try JSONDecoder().decode(APIEnvelope<FeedDTO>.self, from: data)
-        if let feed = result.data {
-          try applyFeed(feed)
-          // A newly added feed loads only its own article metadata.
-          do {
-            var after: String?
-            repeat {
-              var query = URLComponents()
-              query.queryItems = [URLQueryItem(name: "feedId", value: feed.id)]
-              if let after { query.queryItems?.append(URLQueryItem(name: "after", value: after)) }
-              let page: ArticlePage = try await api.request(
-                "/api/native/articles?" + (query.percentEncodedQuery ?? ""), token: saved.token)
-              guard session?.token == saved.token else { return }
-              for article in page.articles { try mergeArticle(article, owner: saved.account.id) }
-              after = page.next
-            } while after != nil
-          } catch {
-            guard session?.token == saved.token else { throw CancellationError() }
-            self.error = "订阅已添加，请下拉刷新获取文章"
-          }
+      let result = try JSONDecoder().decode(APIEnvelope<FeedDTO>.self, from: data)
+      guard var feed = result.data else { throw APIError(status: 0, message: "订阅响应无效") }
+      feed.metadataIncomplete = true
+      try applyFeed(feed)
+      do { try await loadFeedMetadata(feed.id, saved: saved) }
+      catch {
+        guard session?.token == saved.token else { throw CancellationError() }
+        context.rollback()
+        try reloadLocal()
+        if feeds.contains(where: { $0.id == feed.id && $0.metadataIncomplete == true }) {
+          self.error = "订阅已添加，请下拉刷新获取文章"
         }
       }
+      cacheArticles(saved)
+      return
     } else if path.hasPrefix("/api/folders") {
       if method == "DELETE" {
         folders.removeAll { $0.id == id }
@@ -771,6 +813,5 @@ final class LibraryStore {
     value.folders = try JSONEncoder().encode(folders)
     try context.save()
     try reloadLocal()
-    if method == "POST", path == "/api/feeds" { cacheArticles(saved) }
   }
 }

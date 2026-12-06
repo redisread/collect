@@ -106,6 +106,100 @@ struct IncrementalSyncTests {
   }
 }
 
+private actor AddedFeedTransport: HTTPTransport {
+  let preview = PreviewTransport()
+  var failingPage: Int?
+  private var pages: [Int] = []
+  private var cursors: [String] = []
+  init(failingPage: Int) { self.failingPage = failingPage }
+  func allowCompletion() { failingPage = nil }
+  func requestedPages() -> [Int] { pages }
+  func requestedCursors() -> [String] { cursors }
+
+  func send(_ request: URLRequest) async throws -> (Data, Int) {
+    let url = request.url!
+    let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    let after = query.first { $0.name == "after" }?.value
+    var added: [String: Any] = ["id": "added", "title": "New feed", "feedUrl": "https://example.test/rss"]
+    let result: Any
+    switch (request.httpMethod, url.path) {
+    case ("POST", "/api/feeds"):
+      if failingPage == 2 { added["unreadCount"] = 7 }
+      result = added
+    case (_, "/api/native/articles"):
+      guard query.contains(URLQueryItem(name: "feedId", value: "added")) else { throw URLError(.badURL) }
+      let page = after == nil ? 1 : 2
+      pages.append(page)
+      if failingPage == page { throw URLError(.notConnectedToInternet) }
+      let row = ArticleDTO(id: "added-\(page)", feedId: "added", title: "Page \(page)", url: "https://example.test/\(page)",
+        readVersion: 0, starVersion: 0, laterVersion: 0, progressVersion: 0)
+      result = ["articles": try JSONSerialization.jsonObject(with: JSONEncoder().encode([row])),
+        "next": page == 1 ? "added-1" as Any : NSNull()]
+    case (_, "/api/native/sync"):
+      cursors.append(after ?? "")
+      if after == "0" { return try await preview.send(request) }
+      // A feed delta (and subsequently an empty delta) does not contain its older metadata pages.
+      result = ["cursor": 2, "hasMore": false, "feeds": after == "1" ? [added] : [],
+        "articles": [], "folders": [], "deleted": []] as [String: Any]
+    default: return try await preview.send(request)
+    }
+    return (try JSONSerialization.data(withJSONObject: ["success": true, "data": result]), 200)
+  }
+}
+
+extension IncrementalSyncTests {
+  @Test(arguments: [1, 2]) @MainActor func addedFeedCountSurvivesInterruptedPagesAndRepairsOnSync(failingPage: Int) async throws {
+    let transport = AddedFeedTransport(failingPage: failingPage)
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    func reopen() throws -> LibraryStore {
+      let container = try ModelContainer(for: Schema(versionedSchema: CollectSchema.self),
+        configurations: ModelConfiguration(url: directory.appendingPathComponent("library.store")))
+      return try makeStore(transport, container: container)
+    }
+    let initial = try reopen()
+    await initial.sync()
+    try initial.saveChange("sample", field: .isRead, value: 1)
+    _ = try await ReaderServices(store: initial, owner: "owner").subscription([
+      "operation": "addFeed", "url": "https://example.test/rss", "folderId": NSNull(),
+    ])
+    let expected: Int? = failingPage == 1 ? nil : 7
+    func checkIncomplete(_ store: LibraryStore) throws {
+      let added = try #require(store.subscriptionFeeds.first { $0.id == "added" })
+      #expect(added.unreadCount == expected)
+      #expect(store.subscriptionFeeds.first { $0.id == "feed" }?.unreadCount == 0)
+      #expect(store.articles.first { $0.id == "sample" }?.isRead == true)
+    }
+    try checkIncomplete(initial)
+    try initial.reloadLocal()
+    try checkIncomplete(initial)
+    let restarted = try reopen()
+    let ownerSession = restarted.session
+    restarted.session = SavedSession(token: "second", account: Account(id: "second", name: "Second", email: "second@example.invalid"))
+    try restarted.reloadLocal()
+    #expect(restarted.subscriptionFeeds.isEmpty)
+    #expect(restarted.articles.isEmpty)
+    restarted.session = ownerSession
+    try restarted.reloadLocal()
+    try checkIncomplete(restarted)
+    await restarted.sync() // This retry still fails. A feed-only delta must not clear the marker.
+    try checkIncomplete(restarted)
+    #expect(await transport.requestedPages() == Array(1...failingPage) + Array(1...failingPage))
+    await transport.allowCompletion()
+    await restarted.sync()
+    #expect(restarted.subscriptionFeeds.first { $0.id == "added" }?.unreadCount == 2)
+    #expect(restarted.articles.filter { $0.feedId == "added" }.count == 2)
+    #expect(restarted.subscriptionFeeds.first { $0.id == "feed" }?.unreadCount == 0)
+    let recovered = try reopen()
+    try recovered.reloadLocal()
+    #expect(recovered.subscriptionFeeds.first { $0.id == "added" }?.unreadCount == 2)
+    await recovered.sync()
+    #expect(await transport.requestedPages() == Array(1...failingPage) + Array(1...failingPage) + [1, 2])
+    #expect(await transport.requestedCursors() == ["0", "1", "2", "2"])
+  }
+}
+
 actor PausingSyncTransport: HTTPTransport {
   private var started = false
   private var waiting: CheckedContinuation<Void, Never>?

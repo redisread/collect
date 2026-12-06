@@ -65,9 +65,9 @@ test("folder disclosures sum available feed counts and refresh after mark-read",
     { id: "c", title: "Loose", folderId: null, unreadCount: 0 },
     { id: "d", title: "Unknown", folderId: "partial", unreadCount: null },
   ];
-  const app = await reader({ library: { ...catalog, feeds }, subscription: ({ operation, id }: { operation: string; id?: string }) => {
-    if (operation === "folders") return [{ id: "work", name: "Work" }, { id: "partial", name: "Partial" }];
-    if (operation === "feeds") return feeds.map(feed => ({ ...feed, feedUrl: "https://example.test/" + feed.id }));
+  const folders = [{ id: "work", name: "Work" }, { id: "partial", name: "Partial" }];
+  const snapshot = () => ({ ...catalog, folders, feeds: feeds.map(feed => ({ ...feed, feedUrl: "https://example.test/" + feed.id })) });
+  const app = await reader({ library: snapshot(), subscription: ({ operation, id }: { operation: string; id?: string }) => {
     if (operation === "readFolder") {
       for (const feed of feeds) if (feed.folderId === id) feed.unreadCount = 0;
       return true;
@@ -83,9 +83,43 @@ test("folder disclosures sum available feed counts and refresh after mark-read",
   expect(hint("阅读 First")).toBe("2 篇未读");
   expect(hint("阅读 Loose")).toBe("0 篇未读");
   await app.press("全部标为已读 Work");
-  await app.host.send("catalog", { ...catalog, feeds });
+  await app.host.send("catalog", snapshot());
   expect(hint("阅读 Work")).toBe("0 篇未读");
   expect(hint("阅读 First")).toBe("0 篇未读");
+});
+
+test("an open directory moves a feed and its count together while preserving valid management state", async () => {
+  const folders = [{ id: "work", name: "Work" }, { id: "home", name: "Home" }];
+  const feed = { id: "daily", title: "Daily", feedUrl: "https://example.test/daily", folderId: "work", unreadCount: 3 };
+  const initial = { ...catalog, folders, feeds: [feed] };
+  const app = await reader({ library: initial });
+  await app.press("管理订阅"); await app.press("选择 Daily"); await app.press("文件夹");
+  await app.press("展开Work的订阅"); await app.press("展开Home的订阅");
+  await app.press("重命名 Work");
+  const hint = (label: string) => app.accessibility(`label:${label}`)?.description;
+  expect(hint("阅读 Work")).toBe("3 篇未读");
+  expect(hint("阅读 Home")).toBe("0 篇未读");
+  const moved = { ...initial, feeds: [{ ...feed, folderId: "home", unreadCount: 5 }] };
+  await app.host.send("catalog", moved);
+  expect(hint("阅读 Work")).toBe("0 篇未读");
+  expect(hint("阅读 Home")).toBe("5 篇未读");
+  expect(hint("阅读 Daily")).toBe("5 篇未读");
+  expect(app.shows("收起Work的订阅")).toBe(true);
+  expect(app.shows("收起Home的订阅")).toBe(true);
+  expect(app.shows("保存文件夹名称")).toBe(true);
+  await app.press("收起Home的订阅");
+  expect(app.shows("阅读 Daily")).toBe(false);
+  await app.host.send("catalog", { ...moved, folders: [folders[1]] });
+  expect(app.shows("新文件夹名称")).toBe(true);
+  await app.press("订阅");
+  expect(app.shows("取消选择 Daily")).toBe(true);
+  await app.press("重命名 Daily");
+  await app.host.send("catalog", { ...moved, feeds: [] });
+  expect(app.shows("保存订阅名称")).toBe(false);
+  expect(app.shows("退订所选")).toBe(false);
+  await app.host.send("catalog", moved);
+  expect(app.shows("选择 Daily")).toBe(true);
+  expect(app.shows("保存订阅名称")).toBe(false);
 });
 
 const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aE1sAAAAASUVORK5CYII=";

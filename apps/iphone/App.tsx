@@ -52,17 +52,6 @@ function Library() {
     status: "",
   });
   const feedsById = computed(() => new Map(catalog().feeds.map((feed) => [feed.id, feed])));
-  const directory = {
-    ...subscriptions,
-    feeds: async () => (await subscriptions.feeds()).map((feed) => ({
-      ...feed,
-      // A read receipt can arrive while this folder is expanded.
-      get unreadCount() {
-        const current = feedsById().get(feed.id);
-        return current ? current.unreadCount : feed.unreadCount;
-      },
-    })),
-  };
   const selected = signal<ReaderArticle | null>(null);
   const error = signal("");
   const scope = signal("all");
@@ -382,7 +371,8 @@ function Library() {
         <Subscriptions
           tab={tab()}
           onTab={(value) => tab.set(value)}
-          operations={directory}
+          operations={subscriptions}
+          catalog={catalog()}
           onExpired={() => error.set("请重新登录")}
           onBack={() => managing.set(false)}
           onBrowse={(type, id) => {

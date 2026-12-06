@@ -60,11 +60,13 @@ export type SubscriptionOperations = {
   removeFolder: (id: string) => Promise<unknown>;
   orderFolders: (ids: string[]) => Promise<unknown>;
 };
-export function Subscriptions(props: { operations?: SubscriptionOperations; onBrowse?: Browse; onMarkRead?: (type: "feed" | "folder", id: string) => Promise<unknown>; tab: ManageTab; onTab: (tab: ManageTab) => void; onBack: () => void; onExpired: () => void }) {
+type SubscriptionCatalog = { feeds: CatalogFeed[]; folders: Folder[] };
+export function Subscriptions(props: { catalog?: SubscriptionCatalog; operations?: SubscriptionOperations; onBrowse?: Browse; onMarkRead?: (type: "feed" | "folder", id: string) => Promise<unknown>; tab: ManageTab; onTab: (tab: ManageTab) => void; onBack: () => void; onExpired: () => void }) {
   const service = props.operations ?? api;
   const search = signal("");
-  const feeds = signal<CatalogFeed[]>([]);
-  const folders = signal<Folder[]>([]);
+  const fetched = signal<SubscriptionCatalog>({ feeds: [], folders: [] });
+  const feeds = () => (props.catalog ?? fetched()).feeds;
+  const folders = () => (props.catalog ?? fetched()).folders;
   const selected = signal<string[]>([]);
   const target = signal<string | null>(null);
   const name = signal("");
@@ -76,11 +78,20 @@ export function Subscriptions(props: { operations?: SubscriptionOperations; onBr
   let alive = true;
   cleanup(() => { alive = false; });
 
+  effect(() => {
+    const sources = feeds(), groups = folders();
+    untracked(() => {
+      const remaining = selected().filter(id => sources.some(feed => feed.id === id));
+      if (remaining.length !== selected().length) selected.set(remaining);
+      if (target() && !groups.some(folder => folder.id === target())) target.set(null);
+      const entries = props.tab === "folders" ? groups : sources;
+      if (editing() && !entries.some(entry => entry.id === editing())) { editing.set(""); name.set(""); }
+    });
+  });
   async function reload() {
+    if (props.catalog) return;
     const [sources, groups] = await Promise.all([service.feeds(), service.folders()]);
-    feeds.set(sources); folders.set(groups);
-    selected.update(ids => ids.filter(id => sources.some(feed => feed.id === id)));
-    if (!groups.some(folder => folder.id === target())) target.set(null);
+    fetched.set({ feeds: sources, folders: groups });
   }
   async function run(action: () => Promise<unknown>, mutation = true, confirmation?: AlertDialogOptions) {
     if (busy()) return false;
