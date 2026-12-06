@@ -1,4 +1,5 @@
-import { divider, foreground, muted } from "./appearance";
+import { accent, divider, foreground, keyboardFocusRing, muted, selection } from "./appearance";
+import { Toggle, Toolbar } from "nsh/base";
 import { keymap, cleanup, fontScale, Scroll, signal, Text, View, type JSX, type ViewRef, type ScrollRef } from "nsh";
 import { Application } from "nsh/desktop";
 export type RenderBody = (body: JSX.Element) => JSX.Element;
@@ -44,19 +45,28 @@ export function Reader(props: { renderDocument: (renderBody: RenderBody) => JSX.
   props.registerFlush(flush);
   cleanup(Application.on("quit", flush));
   cleanup(() => { void flush(); props.registerFlush(undefined); });
-  function toolbar() { return <View style={{ flexDirection: "row", flexWrap:"wrap", gap: 8, alignItems: "center", borderBottomWidth: props.navigation ? 1 : 0, borderBottomColor: divider() }}>
+  const starLabel = () => props.article.isStarred ? "取消收藏" : "收藏";
+  function toolbar() { return <View style={{ borderBottomWidth: props.navigation ? 1 : 0, borderBottomColor: divider() }}>
+    <View role="navigation" accessibilityLabel="文章导航" style={{ flexDirection: "row", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
       <Action toolbar={!!props.navigation} onRef={props.onRef} label="返回列表" onPress={props.onBack} />
-      <Action toolbar={!!props.navigation} label={props.article.isStarred ? "取消收藏" : "收藏"} onPress={props.onStar} />
+      <Toggle pressed={props.article.isStarred} onChange={props.onStar} accessibilityLabel={starLabel()}
+        focusVisibleStyle={keyboardFocusRing()} pressedStyle={{ backgroundColor: selection() }}
+        style={{ minHeight: 44, paddingHorizontal: 8, justifyContent: "center", borderRadius: 5, cursor: "pointer" }}>
+        <Text style={{ fontSize: 14, color: props.article.isStarred ? accent() : foreground() }}>{starLabel()}</Text>
+      </Toggle>
       <If when={!!props.navigation?.next}><Action toolbar={!!props.navigation} label="下一篇" onPress={() => props.navigation?.next?.()} /></If>
       <If when={!!props.navigation}><Action toolbar={!!props.navigation} expanded={props.navigation?.toolsVisible} onRef={ref => props.navigation?.onToolsRef(ref)} label={props.navigation?.toolsVisible ? "收起工具" : "工具"} onPress={() => props.navigation?.toggleTools()} /></If>
-      <If when={!props.navigation || props.navigation.toolsVisible}>
-      <Action toolbar={!!props.navigation} label={props.article.isReadLater ? "移出稍后读" : "加入稍后读"} onPress={props.onLater} />
-      <Action toolbar={!!props.navigation} label={props.article.isRead ? "标为未读" : "标为已读"} onPress={props.onRead} />
-      <Action toolbar={!!props.navigation} label="打开原文" onPress={props.onOriginal} /><Action toolbar={!!props.navigation} label="提取正文" onPress={props.onExtract} />
-      <If when={!!props.feed}><Action toolbar={!!props.navigation} label={props.feed?.autoExtract ? "已启用自动抓取原文" : "为此订阅源自动抓取原文"} onPress={props.onAutoExtract}/></If>
-      </If>
-      <Text style={{ color: props.navigation ? muted() : foreground() }}>{percent()}%</Text>
-    </View>; }
+      <Text style={{ color: muted(), fontSize: 12, marginStart: "auto" }}>{percent()}%</Text>
+    </View>
+    <If when={!props.navigation || props.navigation.toolsVisible}>
+      <Toolbar accessibilityLabel="文章工具" style={{ flexWrap: "wrap", gap: 4, alignItems: "center" }}>
+        <Action toolbar={!!props.navigation} label={props.article.isReadLater ? "移出稍后读" : "加入稍后读"} onPress={props.onLater} />
+        <Action toolbar={!!props.navigation} label={props.article.isRead ? "标为未读" : "标为已读"} onPress={props.onRead} />
+        <Action toolbar={!!props.navigation} label="打开原文" onPress={props.onOriginal} /><Action toolbar={!!props.navigation} label="提取正文" onPress={props.onExtract} />
+        <If when={!!props.feed}><Action toolbar={!!props.navigation} label={props.feed?.autoExtract ? "已启用自动抓取原文" : "为此订阅源自动抓取原文"} onPress={props.onAutoExtract}/></If>
+      </Toolbar>
+    </If>
+  </View>; }
   return <View style={{ flex: 1, gap: 8 }}>
     <If when={!!props.compactToolbar && fontScale() > 1.3}
       else={toolbar()}>
@@ -83,9 +93,9 @@ export function Reader(props: { renderDocument: (renderBody: RenderBody) => JSX.
         if (props.immediateProgress) void flush();
         else timer = setTimeout(flush, 200);
       }}>
-      <View style={{ gap: 16 }} onLayout={({ bounds }) => { content = bounds.size.height; restorePosition(); }}>
+      <View style={{ gap: 16, paddingTop: props.navigation ? 16 : 4, paddingBottom: 32 }} onLayout={({ bounds }) => { content = bounds.size.height; restorePosition(); }}>
         <If when={!!props.navigation && !!props.feed}><Text style={{ color: muted(), fontSize: 13, marginTop: 8 }}>{props.feed?.title}</Text></If>
-        <Text style={{ color: foreground(), fontSize: props.navigation ? 28 : 24, fontWeight: "bold" }}>{props.article.title}</Text>
+        <Text role="header" accessibilityLevel={1} style={{ color: foreground(), fontSize: props.navigation ? 28 : 24, lineHeight: props.navigation ? 38 : 32, fontWeight: 700 }}>{props.article.title}</Text>
         {body}
       </View>
     </Scroll>

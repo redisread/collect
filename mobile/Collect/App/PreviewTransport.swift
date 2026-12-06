@@ -13,6 +13,7 @@
     private var folders: [[String: Any]] = [["id": "test-folder", "name": "测试目录", "sortOrder": 0]]
     private var sequence: Int64 = 1
     private var sortOrder = "desc"
+    private var displayName = "阅读者"
 
     init(progress: Int = 0) {
       let article: [String: Any] = [
@@ -50,6 +51,9 @@
           "feeds": changed ? feeds : [], "folders": changed ? folders : [], "deleted": [],
           "preferences": ["articleRetentionDays": 30, "translationTargetLanguage": "zh-CN", "articleSortOrder": sortOrder],
         ]
+      } else if path == "/api/profile" {
+        if method == "PUT", let name = fields?["name"] as? String { displayName = name }
+        data = ["id": "preview", "name": displayName, "email": "preview@example.invalid"]
       } else if path == "/api/settings/article-sort" {
         sortOrder = fields?["articleSortOrder"] as? String ?? "desc"
         sequence += 1

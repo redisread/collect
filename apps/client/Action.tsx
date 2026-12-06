@@ -1,13 +1,23 @@
-import { accent, keyboardFocusRing, selection } from "./appearance";
-import { colorScheme } from "nsh";
-import { Text, View, type ViewRef } from "nsh";
+import { colorScheme, Text, type ViewRef } from "nsh";
+import { Button } from "nsh/base";
+import { accent, foreground, keyboardFocusRing, selection, sidebar } from "./appearance";
 
-export function Action(props: { expanded?: boolean; primary?: boolean; toolbar?: boolean; label: string; onPress: () => void; onRef?: (ref: ViewRef) => void }) {
-  const primaryForeground = () => colorScheme() === "dark" ? "#102622" : "#ffffff";
-  return <View ref={ref=>props.onRef?.(ref)} role="button" accessibilityState={props.expanded === undefined ? undefined : { expanded: props.expanded }}
-    focusVisibleStyle={keyboardFocusRing(props.primary ? primaryForeground() : undefined)}
+export function Action(props: {
+  expanded?: boolean;
+  disabled?: boolean;
+  primary?: boolean;
+  toolbar?: boolean;
+  label: string;
+  onPress: () => void;
+  onRef?: (ref: ViewRef) => void;
+}) {
+  const ink = () => props.primary ? (colorScheme() === "dark" ? "#171916" : "#ffffff") : foreground();
+  return <Button ref={ref => props.onRef?.(ref)} expanded={props.expanded} disabled={props.disabled} disabledStyle={{ opacity: 0.5 }}
     accessibilityLabel={props.label} onPress={props.onPress}
-    style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: props.toolbar ? 6 : 12, paddingVertical: 8, borderRadius: props.toolbar ? 5 : 10, cursor: "pointer", backgroundColor: props.toolbar ? (props.expanded ? selection() : "transparent") : props.primary ? (colorScheme() === "dark" ? "#2dd4bf" : "#0b6a61") : colorScheme() === "dark" ? "#303135" : "#eceef1" }}>
-    <Text style={{ color: props.toolbar ? accent() : props.primary ? primaryForeground() : colorScheme() === "dark" ? "#edf0f4" : "#24282e" }}>{props.label}</Text>
-  </View>;
+    activeStyle={{ opacity: 0.72 }} focusVisibleStyle={keyboardFocusRing(props.primary ? ink() : undefined)}
+    style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: props.toolbar ? 8 : 12,
+      paddingVertical: 7, borderRadius: 6, cursor: "pointer",
+      backgroundColor: props.primary ? accent() : props.toolbar ? (props.expanded ? selection() : "transparent") : sidebar() }}>
+    <Text style={{ color: ink(), fontSize: 14, lineHeight: 20, fontWeight: props.primary ? 600 : 500 }}>{props.label}</Text>
+  </Button>;
 }

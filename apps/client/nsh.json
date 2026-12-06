@@ -1,5 +1,13 @@
 {
   "name": "Collect",
   "id": "com.collect.reader",
-  "entry": "App.tsx"
+  "entry": "App.tsx",
+  "web": { "host": "web/pwa.js" },
+  "capabilities": {
+    "host": ["pwa.state", "pwa.install", "pwa.update", "pwa.defer"],
+    "network": { "hosts": ["*"] },
+    "openUrl": { "schemes": ["https", "http", "mailto", "tel"] },
+    "clipboard": true,
+    "picker": true
+  }
 }

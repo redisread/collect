@@ -2,5 +2,5 @@
   "name": "Collect",
   "id": "com.example.collect.reader",
   "entry": "App.tsx",
-  "capabilities": { "host": ["library", "openArticle", "changeArticle", "refresh", "searchLibrary", "showSettings", "subscription", "annotation", "shareArticle", "translateArticle", "openOriginal", "extractArticle", "enableExtraction"] }
+  "capabilities": { "host": ["library", "openArticle", "changeArticle", "refresh", "searchLibrary", "sessionState", "authenticate", "settings", "systemSettings", "subscription", "annotation", "shareArticle", "translateArticle", "openOriginal", "extractArticle", "enableExtraction"] }
 }

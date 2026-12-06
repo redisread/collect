@@ -1,7 +1,6 @@
-import { foreground, inputColors } from "./appearance";
-import { colorScheme } from "nsh";
+import { accent, divider, foreground, inputColors, muted, paper } from "./appearance";
 import { keymap, cleanup, computed, effect, Scroll, signal, Text, View, type JSX } from "nsh";
-import { Input, TextView, type TextViewSelectionEvent } from "nsh/base";
+import { Input, TextView, Toolbar, type TextViewSelectionEvent } from "nsh/base";
 import type { translateInBrowser } from "../../frontend/src/lib/translate-browser";
 import { translateArticle, type Output } from "./translation";
 import { Action } from "./Action";
@@ -143,14 +142,14 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
   cleanup(keymap.bind("t", () => toggleTranslation()));
   cleanup(keymap.bind("v", () => switchView(view() === "original" ? "translated" : view() === "translated" ? "both" : "original")));
   function tools() { return <View style={{gap:6}}>
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-      <Action label={translating() ? "正在翻译 " + progress() : view() !== "original" ? "查看原文" : progress() && !translation() ? "继续翻译" : "双语阅读"} onPress={()=>toggleTranslation()} />
+    <Toolbar accessibilityLabel="阅读与标注" style={{ flexWrap: "wrap", gap: 6 }}>
+      <Action toolbar label={translating() ? "正在翻译 " + progress() : view() !== "original" ? "查看原文" : progress() && !translation() ? "继续翻译" : "双语阅读"} onPress={()=>toggleTranslation()} />
       <If when={translating() && !!progress()}><Action label={pausing() ? "正在保存已开始的段落…" : "暂停翻译"} onPress={() => { pausing.set(true); controller?.abort(); }} /></If>
       <If when={!!fallback() && !translating()}><Action label="通过浏览器重试" onPress={()=>toggleTranslation(true)} /></If>
       <If when={summaryAllowed() && !translating()}><Action label="仅翻译摘要" onPress={()=>toggleTranslation(false,true)} /></If>
       <If when={!!translation()}><Action label="只看译文" onPress={()=>switchView("translated")} /><Action label="双语对照" onPress={()=>switchView("both")} /></If>
-      <Action label={(panel() ? "收起标注" : "标注") + "（" + items().length + "）"} onPress={() => panel.set(!panel())} />
-    </View>
+      <Action toolbar expanded={panel()} label={(panel() ? "收起标注" : "标注") + "（" + items().length + "）"} onPress={() => panel.set(!panel())} />
+    </Toolbar>
     <If when={listError()}><Action label="重新加载标注" onPress={load} /></If>
     <If when={!!message()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">{message()}</Text></If>
     <If when={panel()}>
@@ -165,7 +164,10 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
     </If>
   </View>; }
   function body() {
-    return props.renderBody(<TextView styles={{root:{color:foreground()}}} document={marked()} selectable onSelectionChange={selected} />);
+    return props.renderBody(<TextView styles={{
+      root: { color: foreground(), fontSize: 17, lineHeight: 28 },
+      paragraph: { marginBottom: 12 }, link: { color: accent() }, blockquote: { color: muted() },
+    }} document={marked()} selectable onSelectionChange={selected} />);
   }
   return <View style={{ gap: 6, flex: 1 }}>
     <If when={props.showTools === undefined && !props.hideTools}>{tools()}</If>
@@ -174,7 +176,7 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
     </If>
 
     <If when={!!selection()}>
-      <View style={{ position: "absolute", bottom: 4, left: 4, right: 4, padding: 10, gap: 4, backgroundColor: colorScheme() === "dark" ? "#272d29" : "#ffffff", borderRadius: 8 }}>
+      <View style={{ position: "absolute", bottom: 4, left: 4, right: 4, padding: 10, gap: 4, backgroundColor: paper(), borderWidth: 1, borderColor: divider(), borderRadius: 8 }}>
       <Text style={{ color: foreground(), numberOfLines: 2 }}>选中：{selection()?.text}</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
         <If when={!compose()}><Action label="划线" onPress={() => save("highlight")} /><Action label="写批注" onPress={() => compose.set(true)} /></If>

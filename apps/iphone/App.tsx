@@ -1,5 +1,8 @@
-import { cleanup, host, mount, Scroll, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { cleanup, host, mount, List, signal, Text, View } from "nsh";
+import { Input, Toolbar } from "nsh/base";
+import { SectionTabs } from "../client/Choice";
+import { SignIn } from "./SignIn";
+import { Settings } from "./Settings";
 import { ArticleDocument } from "../client/ArticleDocument";
 import { Subscriptions } from "../client/Subscriptions";
 import type { ManageTab } from "../client/navigation";
@@ -10,18 +13,31 @@ type ReaderArticle = Article & { translation?: Output };
 import { Action } from "../client/Action";
 import { ArticleRow } from "../client/ArticleRow";
 import { Reader } from "../client/Reader";
-import { foreground, inputColors } from "../client/appearance";
+import {
+  divider,
+  foreground,
+  inputColors,
+  muted,
+  paper,
+} from "../client/appearance";
 import type { Article, Feed } from "../client/api";
 
 type Field = "isRead" | "isStarred" | "isReadLater" | "readingProgress";
 type Catalog = {
   articles: Article[];
   feeds: Feed[];
+  folders: { id: string; name: string }[];
   status: string;
   articleLink?: string;
 };
-function App() {
-  const catalog = signal<Catalog>({ articles: [], feeds: [], status: "" });
+function Library() {
+  const settingsOpen = signal(false);
+  const catalog = signal<Catalog>({
+    articles: [],
+    feeds: [],
+    folders: [],
+    status: "",
+  });
   const selected = signal<ReaderArticle | null>(null);
   const error = signal("");
   const scope = signal("all");
@@ -88,6 +104,7 @@ function App() {
     if (!refreshOnly) {
       if (!selected()) navigation = rows().map((row) => row.id);
       managing.set(false);
+      settingsOpen.set(false);
       toolsVisible.set(false);
     }
     const generation = refreshOnly ? opening : ++opening;
@@ -120,6 +137,19 @@ function App() {
     void run(async () => {
       await host.call(method, { id });
     });
+  }
+  function libraryTitle() {
+    const filter = browse();
+    if (!filter) return "Collect";
+    if (filter.type === "feed")
+      return (
+        catalog().feeds.find((feed) => feed.id === filter.id)?.title ??
+        "订阅文章"
+      );
+    return filter.id === null
+      ? "未分类"
+      : (catalog().folders.find((folder) => folder.id === filter.id)?.name ??
+          "文件夹");
   }
   function rows() {
     const filter = browse();
@@ -178,10 +208,18 @@ function App() {
     if (snapshot.articleLink && !opening) void open(snapshot.articleLink);
   });
   return (
-    <View style={{ flex: 1, padding: 12, gap: 8 }}>
-      <Text style={{ fontSize: 24, fontWeight: "bold", color: foreground() }}>
-        Collect
-      </Text>
+    <View
+      style={{
+        flex: 1,
+        paddingHorizontal: 16,
+        paddingVertical: 8,
+        gap: 6,
+        backgroundColor: paper(),
+      }}
+    >
+      <If when={settingsOpen()}>
+        <Settings onBack={() => settingsOpen.set(false)} />
+      </If>
       <If when={!!error()}>
         <Text style={{ color: foreground() }}>{error()}</Text>
       </If>
@@ -209,31 +247,66 @@ function App() {
           }
         />
       </If>
-      <If when={!selected() && !managing()}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
-          <Each
-            of={[
-              ["all", "全部"],
-              ["unread", "未读"],
-              ["starred", "我的收藏"],
-              ["later", "稍后读"],
-            ]}
+      <If when={!selected() && !managing() && !settingsOpen()}>
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: 4,
+          }}
+        >
+          <Text
+            role="header"
+            style={{
+              flex: 1,
+              color: foreground(),
+              fontSize: 28,
+              fontWeight: 600,
+            }}
           >
-            {(s) => (
-              <Action
-                label={s()[1]}
-                onPress={() => {
-                  search("");
-                  searching.set(false);
-                  hideRead.set(false);
-                  browse.set(null);
-                  scope.set(s()[0]);
-                  limit.set(40);
-                }}
-              />
-            )}
-          </Each>
+            {libraryTitle()}
+          </Text>
           <Action
+            toolbar
+            label="管理订阅"
+            onPress={() => {
+              tab.set("feeds");
+              managing.set(true);
+            }}
+          />
+          <Action toolbar label="设置" onPress={() => settingsOpen.set(true)} />
+        </View>
+        <SectionTabs
+          label="文章范围"
+          value={browse() ? "" : scope()}
+          items={[
+            { value: "all", title: "全部" },
+            { value: "unread", title: "未读" },
+            { value: "starred", title: "我的收藏" },
+            { value: "later", title: "稍后读" },
+          ]}
+          onChange={(value) => {
+            search("");
+            searching.set(false);
+            hideRead.set(false);
+            browse.set(null);
+            scope.set(value);
+            limit.set(40);
+          }}
+        />
+        <Toolbar
+          accessibilityLabel="文章工具"
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            gap: 2,
+            borderBottomWidth: 1,
+            borderColor: divider(),
+          }}
+        >
+          <Action
+            toolbar
             label={searching() ? "收起搜索" : "搜索文章"}
             onPress={() => {
               searching.set(!searching());
@@ -241,10 +314,12 @@ function App() {
             }}
           />
           <Action
+            toolbar
             label={hideRead() ? "显示已读" : "隐藏已读"}
             onPress={() => hideRead.set(!hideRead())}
           />
           <Action
+            toolbar
             label="同步"
             onPress={() =>
               run(async () => {
@@ -252,22 +327,7 @@ function App() {
               })
             }
           />
-          <Action
-            label="管理订阅"
-            onPress={() => {
-              tab.set("feeds");
-              managing.set(true);
-            }}
-          />
-          <Action
-            label="设置"
-            onPress={() =>
-              run(async () => {
-                await host.call("showSettings");
-              })
-            }
-          />
-        </View>
+        </Toolbar>
         <If when={searching()}>
           <Input
             accessibilityLabel="搜索标题、摘要或缓存正文"
@@ -277,34 +337,53 @@ function App() {
             style={{ height: 44, padding: 8, ...inputColors() }}
           />
         </If>
-        <Text style={{ color: foreground() }}>{catalog().status}</Text>
-        <Scroll style={{ flex: 1 }}>
-          <View style={{ gap: 5 }}>
-            <Each of={rows().slice(0, limit())} key={(a) => a.id}>
-              {(a) => (
-                <ArticleRow
-                  article={a()}
-                  onRef={() => {}}
-                  onOpen={() => open(a().id)}
-                  onFlag={(field) => toggle(a(), field)}
-                />
-              )}
-            </Each>
+        <If when={!!catalog().status}>
+          <Text style={{ color: muted(), fontSize: 13 }}>
+            {catalog().status}
+          </Text>
+        </If>
+        <List
+          each={rows().slice(0, limit())}
+          keyExtractor={(article) => article.id}
+          estimatedItemSize={68}
+          style={{ flex: 1 }}
+          empty={
+            <Text style={{ color: muted(), paddingVertical: 16 }}>
+              暂无文章
+            </Text>
+          }
+          footer={
             <If when={rows().length > limit()}>
               <Action
+                toolbar
                 label="加载更多"
                 onPress={() => limit.set(limit() + 40)}
               />
             </If>
-            <If when={!rows().length}>
-              <Text style={{ color: foreground() }}>暂无文章</Text>
-            </If>
-          </View>
-        </Scroll>
+          }
+        >
+          {(article) => (
+            <ArticleRow
+              article={article()}
+              layout="compact"
+              source={
+                catalog().feeds.find((feed) => feed.id === article().feedId)
+                  ?.title
+              }
+              onRef={() => {}}
+              onOpen={() => open(article().id)}
+              onFlag={(field) => toggle(article(), field)}
+            />
+          )}
+        </List>
       </If>
       <If when={!!selected()}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
+        <Toolbar
+          accessibilityLabel="阅读工具"
+          style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}
+        >
           <Action
+            toolbar
             label={toolsVisible() ? "收起阅读操作" : "更多阅读操作"}
             onPress={() => toolsVisible.set(!toolsVisible())}
           />
@@ -327,7 +406,7 @@ function App() {
               }
             />
           </If>
-        </View>
+        </Toolbar>
       </If>
       <Each
         of={selected() ? [{ ...selected()!, revision: documentVersion() }] : []}
@@ -371,6 +450,27 @@ function App() {
           />
         )}
       </Each>
+    </View>
+  );
+}
+function App() {
+  const session = signal<boolean | null>(null);
+  const error = signal("");
+  void host
+    .call<boolean>("sessionState")
+    .then((value) => session.set(value))
+    .catch(() => error.set("无法读取账号状态"));
+  return (
+    <View style={{ flex: 1, backgroundColor: paper() }}>
+      <If when={!!error()}>
+        <Text style={{ color: foreground() }}>{error()}</Text>
+      </If>
+      <If when={session() === false}>
+        <SignIn />
+      </If>
+      <If when={session() === true}>
+        <Library />
+      </If>
     </View>
   );
 }

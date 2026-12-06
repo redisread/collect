@@ -1,12 +1,13 @@
-import { cleanup, computed, host, mount, signal, Scroll, Text, View, type ScrollRef } from "nsh";
+import { cleanup, computed, host, List, mount, signal, Scroll, Text, View, type ScrollRef } from "nsh";
 import { BackHandler } from "nsh/mobile";
-import { Input, TextView } from "nsh/base";
+import { Collapsible, Input, MenuButton, Progress, TextView, Toggle, Toolbar } from "nsh/base";
+import { LibraryControl } from "../client/LibraryControl";
 import { ArticleRow } from "../client/ArticleRow";
 import { Subscriptions } from "../client/Subscriptions";
 import type { ManageTab } from "../client/navigation";
 import { subscriptions } from "./subscriptions";
 import { Action } from "../client/Action";
-import { foreground, inputColors } from "../client/appearance";
+import { accent, divider, foreground, inputColors, keyboardFocusRing, muted, paper, selection } from "../client/appearance";
 import type { Article, Feed, Folder, SmartGroup } from "../client/api";
 
 type Row = Article & { starVersion: number; readVersion: number; offline?: boolean; pending?: boolean; progressPending?: boolean; removed?: boolean; conflict?: boolean };
@@ -58,6 +59,7 @@ function App() {
     feeds: feeds().filter(feed => (feed.folderId ?? "") === folder.id),
   })));
 
+  const sourceNames = computed(() => new Map(feeds().map(feed => [feed.id, feed.title])));
   const pending = signal(false);
   const progressPending = signal(false);
   const offlinePage = signal(false);
@@ -76,6 +78,7 @@ function App() {
   cleanup(BackHandler.on("press", () => {
     if (managing()) { closeManagement(); return true; }
     if (current()) { if (!busy()) current.set(null); return true; }
+    if (directoryOpen()) { if (!busy()) directoryOpen.set(false); return true; }
     if (searchOpen()) { if (!busy()) closeSearch(); return true; }
     return false;
   }));
@@ -403,6 +406,7 @@ function App() {
   }
 
   function showAllArticles() {
+    directoryOpen.set(false);
     changeSearchRange();
     const hadSelection = !!selectedGroupId() || !!selectedFeedId() || selectedFolderId() !== null;
     selectedGroupId.set("");
@@ -459,21 +463,29 @@ function App() {
     }
   });
 
-  return <View style={{flex: 1, padding: 16, gap: 12}}>
+  function signIn() {
+    void run(async () => {
+      await call("login", {email: email().trim(), password: password()});
+      password.set(""); signedIn.set(true); await load();
+    });
+  }
+
+  return <View style={{flex: 1, padding: 16, gap: 8, backgroundColor: paper()}}>
     <If when={!!message()}><Text accessibilityLiveRegion="polite" style={{color: foreground()}}>{message()}</Text></If>
-    <If when={signedIn() && !managing() && (current() ? current()?.offline : offlinePage())}><Text style={{color: foreground()}}>正在阅读离线缓存</Text></If>
-    <If when={pending() && !managing()}><Text style={{color: foreground()}}>收藏已保存在本机，等待同步</Text></If>
-    <If when={busy()}><Text style={{color: foreground()}}>加载中…</Text></If>
+    <If when={signedIn() && !managing() && (current() ? current()?.offline : offlinePage())}><Text accessibilityLiveRegion="polite" style={{color: muted()}}>正在阅读离线缓存</Text></If>
+    <If when={pending() && !managing()}><Text accessibilityLiveRegion="polite" style={{color: muted()}}>收藏已保存在本机，等待同步</Text></If>
+    <If when={busy()}><Text accessibilityLiveRegion="polite" style={{color: muted()}}>加载中…</Text></If>
     <If when={!signedIn()}>
-      <Text style={{fontSize: 28, fontWeight: "bold", color: foreground()}}>登录 Collect</Text>
-      <Input accessibilityLabel="邮箱" placeholder="邮箱" value={email()} autoCapitalize="none"
-        keyboardType="email-address" onChange={({value}) => email.set(value)} style={{...inputColors(), minHeight: 48}}/>
-      <Input accessibilityLabel="密码" placeholder="密码" masked value={password()}
-        onChange={({value}) => password.set(value)} style={{...inputColors(), minHeight: 48}}/>
-      <Action primary label="登录" onPress={() => void run(async () => {
-        await call("login", {email: email().trim(), password: password()});
-        password.set(""); signedIn.set(true); await load();
-      })}/>
+      <Scroll style={{flex: 1}}>
+        <View style={{gap: 12}}>
+          <Text role="header" style={{fontSize: 28, fontWeight: "bold", color: foreground()}}>登录 Collect</Text>
+          <Input accessibilityLabel="邮箱" placeholder="邮箱" value={email()} autoCapitalize="none"
+            keyboardType="email-address" onChange={({value}) => email.set(value)} style={{...inputColors(), minHeight: 48}}/>
+          <Input accessibilityLabel="密码" placeholder="密码" masked value={password()}
+            onChange={({value}) => password.set(value)} onSubmit={signIn} style={{...inputColors(), minHeight: 48}}/>
+          <Action primary label="登录" onPress={signIn}/>
+        </View>
+      </Scroll>
     </If>
     <If when={signedIn() && managing()}>
       <Subscriptions operations={{...subscriptions, unsubscribe: async ids => {
@@ -483,96 +495,117 @@ function App() {
         onBack={closeManagement} onExpired={reset}/>
     </If>
     <If when={signedIn() && !current() && !managing()}>
-      <Text style={{fontSize: 28, fontWeight: "bold", color: foreground()}}>文章</Text>
-      <View style={{flexDirection: "row", flexWrap: "wrap", gap: 8}}>
-        <Action label="管理订阅" onPress={() => { if (!busy()) { tab.set("feeds"); managing.set(true); } }}/>
-        <Action label="订阅与智能分组" expanded={directoryOpen()} onPress={toggleDirectory}/>
-        <Action label="搜索文章" expanded={searchOpen()} onPress={openSearch}/>
-        <Action label="刷新" onPress={() => void run(refreshList)}/>
-        <Action label="退出登录" onPress={() => void run(async () => { try { await call("logout"); } finally { reset(); } })}/>
-      </View>
-      <If when={searchOpen()}>
-        <Text style={{color: foreground()}}>搜索范围：{rangeLabel()}</Text>
-        <Input accessibilityLabel="搜索关键词" placeholder="搜索标题、正文或摘要" value={searchQuery()}
-          onChange={({value}) => {
-            searchGeneration++;
-            searchQuery.set(value); searchRows.set([]); searchPageNumber.set(1); searchTotal.set(0);
-            searchError.set(""); searchSubmitted.set(false); searchReloading.set(false); searchNeedsReload.set(false);
-          }} onSubmit={() => void submitSearch(1)}
-          style={{...inputColors(), minHeight: 48}}/>
-        <View style={{flexDirection: "row", gap: 8}}>
-          <Action primary label="搜索" onPress={() => void submitSearch(1)}/>
-          <Action label="退出搜索" onPress={closeSearch}/>
-        </View>
-        <If when={!!searchError()}><Text accessibilityLiveRegion="polite" style={{color: foreground()}}>{searchError()}</Text></If>
-        <If when={searchSubmitted() && !searchError()}><Text style={{color: foreground()}}>搜索结果：{searchTotal()} 篇</Text></If>
-        <If when={searchSubmitted() && searchRows().length === 0 && searchTotal() === 0 && !searchError()}><Text style={{color: foreground()}}>没有匹配的文章</Text></If>
+      <If when={!searchOpen() || directoryOpen()}>
+        <Toolbar accessibilityLabel="文章导航" disabled={busy()} style={{alignItems: "center", flexWrap: "wrap", gap: 4}}>
+          <Action toolbar label="订阅与智能分组" expanded={directoryOpen()} onPress={toggleDirectory}/>
+          <If when={!directoryOpen()}><Action toolbar label="搜索文章" onPress={openSearch}/></If>
+          <View style={{flex: 1}}/>
+          <MenuButton accessibilityLabel="更多操作" disabled={busy()} items={[
+            {id: "refresh", label: "刷新"}, {id: "manage", label: "管理订阅"}, {id: "logout", label: "退出登录"},
+          ]} onSelect={({id}) => {
+            if (busy()) return;
+            if (id === "manage") { tab.set("feeds"); managing.set(true); }
+            if (id === "refresh") void run(refreshList);
+            if (id === "logout") void run(async () => { try { await call("logout"); } finally { reset(); } });
+          }} style={{minWidth: 48, minHeight: 48, paddingHorizontal: 8, justifyContent: "center"}}>
+            <Text style={{fontSize: 14, color: foreground()}}>更多操作</Text>
+          </MenuButton>
+        </Toolbar>
       </If>
-      <If when={directoryOpen()}>
-        <Scroll style={{maxHeight: 240}}>
-          <If when={!!groupDirectoryError()}><Text style={{color: foreground()}}>{groupDirectoryError()}</Text></If>
+      <Scroll style={{flex: 1}}>
+        <If when={searchOpen() && !directoryOpen()}>
+          <View style={{gap: 8, paddingBottom: 12}}>
+            <Text role="header" style={{fontSize: 24, fontWeight: "bold", color: foreground()}}>搜索文章</Text>
+            <Text style={{color: muted()}}>搜索范围：{rangeLabel()}</Text>
+            <Input accessibilityLabel="搜索关键词" placeholder="搜索标题、正文或摘要" value={searchQuery()}
+              onChange={({value}) => {
+                searchGeneration++;
+                searchQuery.set(value); searchRows.set([]); searchPageNumber.set(1); searchTotal.set(0);
+                searchError.set(""); searchSubmitted.set(false); searchReloading.set(false); searchNeedsReload.set(false);
+              }} onSubmit={() => void submitSearch(1)}
+              style={{...inputColors(), minHeight: 48}}/>
+            <Toolbar accessibilityLabel="搜索操作" style={{flexWrap: "wrap", gap: 8}}>
+              <Action primary label="搜索" onPress={() => void submitSearch(1)}/>
+              <Action toolbar label="更改范围" onPress={toggleDirectory}/>
+              <Action toolbar label="退出搜索" onPress={closeSearch}/>
+            </Toolbar>
+            <If when={!!searchError()}><Text accessibilityLiveRegion="polite" style={{color: foreground()}}>{searchError()}</Text></If>
+            <If when={searchSubmitted() && !busy() && !searchError()}><Text style={{color: foreground()}}>搜索结果：{searchTotal()} 篇</Text></If>
+            <If when={searchSubmitted() && !busy() && searchRows().length === 0 && searchTotal() === 0 && !searchError()}><Text style={{color: foreground()}}>没有匹配的文章</Text></If>
+          </View>
+        </If>
+        <If when={directoryOpen()}>
+          <View style={{gap: 8}}>
+            <If when={!!groupDirectoryError()}><Text style={{color: foreground()}}>{groupDirectoryError()}</Text></If>
+            <Action label="刷新智能分组" onPress={() => void run(async () => {
+              const removed = await refreshSmartGroups();
+              if (removed) await load();
+            })}/>
+            <Action primary={!selectedGroupId() && !selectedFeedId() && selectedFolderId() === null} label="全部文章" onPress={showAllArticles}/>
+            <If when={smartGroups().length > 0}><Text style={{color: foreground(), fontWeight: "bold", paddingVertical: 6}}>智能分组</Text></If>
+            <Each of={smartGroups()} key={group => group.id}>{group =>
+              <Action primary={selectedGroupId() === group().id} label={group().name} onPress={() => selectSmartGroup(group().id)}/>
+            }</Each>
+            <Each of={directorySections()} key={folder => folder.id}>{folder =>
+              <Collapsible open={!folder().collapsed} content={
+                <View style={{paddingStart: 16, gap: 4}}>
+                  <Each of={folder().feeds} key={feed => feed.id}>{feed =>
+                    <LibraryControl selected={selectedFeedId() === feed().id} label={feed().title}
+                      onPress={() => selectFeed(feed().id)}/>
+                  }</Each>
+                </View>
+              }>
+                <View style={{flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4}}>
+                  <LibraryControl fill selected={selectedFolderId() === folder().id} label={folder().name}
+                    name={"查看" + folder().name} onPress={() => selectFolder(folder().id)}/>
+                  <LibraryControl label={folder().collapsed ? "展开" : "折叠"}
+                    name={(folder().collapsed ? "展开 " : "折叠 ") + folder().name}
+                    expanded={!folder().collapsed} onPress={() => toggleFolder(folder().id)}/>
+                </View>
+              </Collapsible>
+            }</Each>
+          </View>
+        </If>
+        <If when={!directoryOpen()}>
+          <If when={!searchOpen()}><Text role="header" style={{fontSize: 26, fontWeight: "bold", color: foreground(), paddingVertical: 8}}>{selectedGroupId() ? smartGroups().find(group => group.id === selectedGroupId())?.name ?? "智能分组" : selectedFolderId() === "" ? "未分类" : selectedFolderId() !== null ? folders().find(folder => folder.id === selectedFolderId())?.name ?? "文件夹信息不可用" : selectedFeedId() ? feeds().find(feed => feed.id === selectedFeedId())?.title ?? "订阅文章" : "全部文章"}</Text></If>
+          <If when={!!selectedGroupId()}><Text style={{color: foreground()}}>{groupTotal()} 篇</Text></If>
+          <If when={!!groupError()}>
+          <Action label="重试加载智能分组" onPress={() => void run(() => loadSmartGroup(selectedGroupId(), groupRetryPage() ?? Math.max(1, groupPage() + 1)))}/>
           <Action label="刷新智能分组" onPress={() => void run(async () => {
             const removed = await refreshSmartGroups();
             if (removed) await load();
+            else if (selectedGroupId()) await loadSmartGroup(selectedGroupId(), 1);
           })}/>
-          <Action primary={!selectedGroupId() && !selectedFeedId() && selectedFolderId() === null} label="全部文章" onPress={showAllArticles}/>
-          <If when={smartGroups().length > 0}><Text style={{color: foreground(), fontWeight: "bold", paddingVertical: 6}}>智能分组</Text></If>
-          <Each of={smartGroups()} key={group => group.id}>{group =>
-            <Action primary={selectedGroupId() === group().id} label={group().name} onPress={() => selectSmartGroup(group().id)}/>
-          }</Each>
-          <Each of={directorySections()} key={folder => (folder.id || "uncategorized") + (folder.collapsed ? ":collapsed" : ":expanded")}>{folder => {
-            const folderId = folder().id;
-            const collapsed = folder().collapsed;
-            return <View style={{gap: 4, paddingVertical: 4}}>
-              <View style={{flexDirection: "row", gap: 4, alignItems: "center"}}>
-                <View style={{flex: 1}}><Action label={(collapsed ? "展开 " : "折叠 ") + (folder().name || "未分类")}
-                  expanded={!collapsed} onPress={() => toggleFolder(folderId)}/></View>
-                <Action primary={selectedFolderId() === folderId} label="查看"
-                  onPress={() => selectFolder(folderId)}/>
-              </View>
-              <If when={!collapsed}>
-                <Each of={folder().feeds} key={feed => feed.id}>{feed =>
-                  <Action primary={selectedFeedId() === feed().id} label={feed().title}
-                    onPress={() => selectFeed(feed().id)}/>
-                }</Each>
-              </If>
-            </View>;
-          }}</Each>
-        </Scroll>
-      </If>
-      <Text style={{color: foreground()}}>{selectedGroupId() ? smartGroups().find(group => group.id === selectedGroupId())?.name ?? "智能分组" : selectedFolderId() === "" ? "未分类" : selectedFolderId() !== null ? folders().find(folder => folder.id === selectedFolderId())?.name ?? "文件夹信息不可用" : selectedFeedId() ? feeds().find(feed => feed.id === selectedFeedId())?.title ?? "订阅文章" : "全部文章"}</Text>
-      <If when={!!selectedGroupId()}><Text style={{color: foreground()}}>{groupTotal()} 篇</Text></If>
-      <If when={!!groupError()}>
-        <Action label="重试加载智能分组" onPress={() => void run(() => loadSmartGroup(selectedGroupId(), groupRetryPage() ?? Math.max(1, groupPage() + 1)))}/>
-        <Action label="刷新智能分组" onPress={() => void run(async () => {
-          const removed = await refreshSmartGroups();
-          if (removed) await load();
-          else if (selectedGroupId()) await loadSmartGroup(selectedGroupId(), 1);
-        })}/>
-      </If>
-      <Scroll style={{flex: 1}}>
-        <Each of={searchOpen() ? searchRows() : rows()} key={a => a.id}>{a =>
-          <ArticleRow article={a()} onRef={() => {}} onOpen={() => void run(async () => current.set(await call<Row>("article", {id: a().id})))}
-            onFlag={field => void run(() => change(a(), field))}/>
-        }</Each>
-        <If when={!searchOpen() && rows().length === 0 && offlinePage()}><Text style={{color: foreground()}}>此订阅没有可用的离线文章</Text></If>
-        <If when={!searchOpen() && rows().length === 0 && !offlinePage() && !groupError()}><Text style={{color: foreground()}}>暂无文章</Text></If>
-        <If when={!searchOpen() && selectedGroupId() && rows().length < groupTotal() && !groupError()}><Action label="加载更多" onPress={loadMoreSmartGroup}/></If>
-        <If when={!searchOpen() && !selectedGroupId() && !!next()}><Action label="加载更多" onPress={() => void run(() => load(next()!, selectedFeedId(), selectedFolderId()))}/></If>
-        <If when={searchOpen() && searchReloading()}><Text accessibilityLiveRegion="polite" style={{color: foreground()}}>正在恢复搜索结果…</Text></If>
-        <If when={searchOpen() && searchNeedsReload() && !searchReloading()}>
-          <Action label="重试恢复搜索结果" onPress={() => void reloadSearchResults()}/>
-        </If>
-        <If when={searchOpen() && !searchNeedsReload() && !searchReloading() && searchRows().length > 0 && searchRows().length < searchTotal()}>
-          <Action label="加载更多搜索结果" onPress={() => void submitSearch(searchPageNumber() + 1)}/>
+          </If>
+          <List viewport="parent" each={searchOpen() ? searchRows() : rows()} estimatedItemSize={68}>{a =>
+            <ArticleRow article={a()} source={sourceNames().get(a().feedId)} onRef={() => {}} onOpen={() => void run(async () => current.set(await call<Row>("article", {id: a().id})))}
+              onFlag={field => void run(() => change(a(), field))}/>
+          }</List>
+          <If when={!searchOpen() && rows().length === 0 && offlinePage()}><Text style={{color: foreground()}}>此订阅没有可用的离线文章</Text></If>
+          <If when={!searchOpen() && rows().length === 0 && !offlinePage() && !groupError()}><Text style={{color: foreground()}}>暂无文章</Text></If>
+          <If when={!searchOpen() && selectedGroupId() && rows().length < groupTotal() && !groupError()}><Action label="加载更多" onPress={loadMoreSmartGroup}/></If>
+          <If when={!searchOpen() && !selectedGroupId() && !!next()}><Action label="加载更多" onPress={() => void run(() => load(next()!, selectedFeedId(), selectedFolderId()))}/></If>
+          <If when={searchOpen() && searchReloading()}><Text accessibilityLiveRegion="polite" style={{color: foreground()}}>正在恢复搜索结果…</Text></If>
+          <If when={searchOpen() && searchNeedsReload() && !searchReloading()}>
+            <Action label="重试恢复搜索结果" onPress={() => void reloadSearchResults()}/>
+          </If>
+          <If when={searchOpen() && !searchNeedsReload() && !searchReloading() && searchRows().length > 0 && searchRows().length < searchTotal()}>
+            <Action label="加载更多搜索结果" onPress={() => void submitSearch(searchPageNumber() + 1)}/>
+          </If>
         </If>
       </Scroll>
     </If>
     <If when={!!current()}>
-      <View style={{flexDirection: "row", gap: 8}}>
-        <Action label="返回列表" onPress={() => { if (!busy()) current.set(null); }}/>
-        <Action label={current()?.isStarred ? "取消收藏" : "收藏"} onPress={() => void run(() => change(current()!, "isStarred"))}/>
-      </View>
+      <Toolbar accessibilityLabel="阅读操作" disabled={busy()} style={{alignItems: "center", flexWrap: "wrap", gap: 4}}>
+        <Action toolbar label="返回列表" onPress={() => { if (!busy()) current.set(null); }}/>
+        <View style={{flex: 1}}/>
+        <Action toolbar label={current()?.isRead ? "标为未读" : "标为已读"} onPress={() => void run(() => change(current()!, "isRead"))}/>
+        <Toggle pressed={!!current()?.isStarred} accessibilityLabel="收藏" onChange={() => void run(() => change(current()!, "isStarred"))}
+          focusVisibleStyle={keyboardFocusRing()} pressedStyle={{backgroundColor: selection()}}
+          style={{minHeight: 48, minWidth: 48, justifyContent: "center", alignItems: "center", paddingHorizontal: 8, borderRadius: 6}}>
+          <Text style={{fontSize: 14, color: current()?.isStarred ? accent() : foreground()}}>{current()?.isStarred ? "取消收藏" : "收藏"}</Text>
+        </Toggle>
+      </Toolbar>
       <Reader article={current()!} onProgress={row => updateRow(row)} />
     </If>
   </View>;
@@ -629,10 +662,13 @@ function App() {
         void persist(value);
       }}>
       <View style={{gap: 16}} onLayout={({bounds}) => {content = bounds.size.height; restore();}}>
-        <Text style={{fontSize: 26, fontWeight: "bold", color: foreground()}}>{article.title}</Text>
-        <Text style={{color: foreground()}}>{percent()}%</Text>
+        <Text role="header" style={{fontSize: 28, lineHeight: 36, fontWeight: "bold", color: foreground()}}>{article.title}</Text>
+        <Progress value={percent()} accessibilityLabel="阅读进度" style={{gap: 4}}
+          trackStyle={{height: 2, backgroundColor: divider()}} indicatorStyle={{height: 2, backgroundColor: accent()}}>
+          <Text style={{fontSize: 13, color: muted()}}>{percent()}%</Text>
+        </Progress>
         <TextView selectable onLinkPress={({url}) => void run(async () => { await host.call("openLink", {url}); })}
-          styles={{root: {color: foreground()}}} document={TextView.parseHtml(article.content || "")}/>
+          styles={{root: {color: foreground(), fontSize: 18, lineHeight: 29}, link: {color: accent()}}} document={TextView.parseHtml(article.content || "")}/>
       </View>
     </Scroll>;
   }

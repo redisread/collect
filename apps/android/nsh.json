@@ -2,7 +2,9 @@
   "name": "Collect",
   "id": "com.jiahongw.collect.reader",
   "entry": "App.tsx",
+  "statusBar": { "foreground": "auto" },
   "capabilities": {
+    "statusBar": true,
     "network": { "http": [{ "host": "*", "schemes": ["https"], "methods": ["GET"] }] },
     "host": ["session", "login", "logout", "articles", "search", "article", "change", "progress", "sync", "subscription", "smartGroups", "smartGroupArticles", "openLink"]
   }
