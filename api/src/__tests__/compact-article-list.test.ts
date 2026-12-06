@@ -86,6 +86,33 @@ it('keeps search ranking within each date-ordered page and preserves literal sub
   expect(legacy.articles[0]).toMatchObject({ id:'a', content:body, highlightedTitle:'<mark>Needle</mark> ÄPFEL', matchScore:23 });
 });
 
+it('keeps search scoped to the selected feed, folder, or explicit uncategorized range', async () => {
+  db.sqlite.exec(`INSERT INTO folders(id,user_id,name) VALUES ('folder','owner','Folder'),('folder-two','owner','Folder Two');
+    INSERT INTO feeds(id,user_id,folder_id,title,url,feed_url) VALUES
+      ('same-a','owner','folder','Same title','https://a','https://a/rss'),
+      ('same-b','owner','folder-two','Same title','https://b','https://b/rss'),
+      ('uncategorized','owner',NULL,'Uncategorized','https://u','https://u/rss');`);
+  const insert = db.sqlite.prepare(`INSERT INTO articles(id,user_id,feed_id,title,url,published_at,content,summary)
+    VALUES (?,?,?,?,?,?,?,?)`);
+  insert.run('folder-hit','owner','same-a','Needle folder','https://a/1','2026-01-04','',null);
+  insert.run('other-folder-hit','owner','same-b','Other folder','https://b/1','2026-01-05','body needle',null);
+  insert.run('uncategorized-hit','owner','uncategorized','Other','https://u/1','2026-01-06','body needle',null);
+
+  const search = async (scope: string) => {
+    const result = await page(`articles/search?q=needle&view=compact${scope}`);
+    return result.articles.map(row => row.id).sort();
+  };
+  expect(await search('')).toEqual(['a','b','c','folder-hit','other-folder-hit','uncategorized-hit']);
+  expect(await search('&feedId=same-a')).toEqual(['folder-hit']);
+  expect(await search('&feedId=same-b')).toEqual(['other-folder-hit']);
+  expect(await search('&folderId=folder')).toEqual(['folder-hit']);
+  expect(await search('&folderId=')).toEqual(['a','b','c','uncategorized-hit']);
+  const native = await request('articles/search?q=needle&page=1&pageSize=100&view=compact&includeVersions=true');
+  const nativeBody = await native.json() as {data: {articles: {id:string;readVersion:number;starVersion:number}[]}};
+  expect(nativeBody.data.articles.find(row => row.id === 'a')).toMatchObject({readVersion:0,starVersion:0});
+  expect((await request('articles/search?q=%20%20&view=compact')).status).toBe(400);
+});
+
 const rule = (field: SmartFolderCondition["field"], operator: SmartFolderCondition["operator"], value: string) => ({ field, operator, value });
 it.each<[SmartFolderRules['operator'], SmartFolderCondition[], string[], string[]]>([
   ['OR', [], ['b','a','c'], []],
