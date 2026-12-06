@@ -5,6 +5,46 @@ import Testing
 @testable import Collect
 
 struct SubscriptionManagementTests {
+  @Test @MainActor func disclosureCountsUseCompleteLocalMetadataAndPendingReads() async throws {
+    let container = try ModelContainer(for: Schema(versionedSchema: CollectSchema.self),
+      configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+    let transport = CountingTransport()
+    let store = LibraryStore(container: container,
+      api: APIClient(baseURL: URL(string: "https://example.test")!, transport: transport), restoreSession: false)
+    store.session = SavedSession(token: "fixture", account: Account(id: "owner", name: "Owner", email: "owner@example.test"))
+    let feeds = [
+      FeedDTO(id: "filed", title: "Filed", folderId: "folder", feedUrl: "https://example.test/f"),
+      FeedDTO(id: "loose", title: "Loose", feedUrl: "https://example.test/u", unreadCount: 0),
+    ]
+    let cache = CachedCatalog(owner: "owner", feeds: try JSONEncoder().encode(feeds), folders: Data("[]".utf8))
+    container.mainContext.insert(cache)
+    let article = ArticleDTO(id: "article", feedId: "loose", title: "Story", url: "https://example.test/story",
+      readVersion: 0, starVersion: 0, laterVersion: 0, progressVersion: 0)
+    for owner in ["owner", "other"] { container.mainContext.insert(try CachedArticle(owner: owner, article: article)) }
+    try container.mainContext.save()
+    let services = ReaderServices(store: store, owner: "owner")
+    func catalog() async throws -> [FeedDTO] {
+      let response = try await services.subscription(["operation": "feeds"])
+      return try JSONDecoder().decode([FeedDTO].self, from: JSONSerialization.data(withJSONObject: response))
+    }
+    try store.reloadLocal()
+    let partial = try await catalog()
+    #expect(partial.map(\.id) == ["filed", "loose"])
+    #expect(partial.map(\.unreadCount) == [nil, 0])
+
+    cache.syncCursor = 1
+    try container.mainContext.save()
+    try store.reloadLocal()
+    let complete = try await catalog()
+    #expect(complete.map(\.folderId) == ["folder", nil])
+    #expect(complete.map(\.unreadCount) == [0, 1])
+    try store.saveChange("article", field: .isRead, value: 1)
+    #expect(try await catalog().map(\.unreadCount) == [0, 0])
+    try store.saveChange("article", field: .isRead, value: 0)
+    #expect(try await catalog().map(\.unreadCount) == [0, 1])
+    #expect(await transport.calls().isEmpty)
+  }
+
   @Test @MainActor func sharedManagementRejectsStaleAccountAndUnknownFeed() async throws {
     let transport = CountingTransport()
     let container = try ModelContainer(for: Schema(versionedSchema: CollectSchema.self),

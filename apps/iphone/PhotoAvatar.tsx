@@ -24,6 +24,8 @@ export function PhotoAvatar(props: {
   const position = signal(50);
   const busy = signal(false);
   const message = signal("");
+  const previewFailed = signal(false);
+  const feedback = () => message() || (previewFailed() ? "无法加载头像预览" : "");
   let alive = true;
   let revision = 0;
   function clearDraft() {
@@ -37,6 +39,7 @@ export function PhotoAvatar(props: {
   });
   effect(() => {
     const ticket = ++revision;
+    previewFailed.set(false);
     if (!props.hasAvatar) {
       existing.set("");
       return;
@@ -46,13 +49,14 @@ export function PhotoAvatar(props: {
         if (alive && revision === ticket) existing.set(url);
       },
       () => {
-        if (alive && revision === ticket) message.set("无法加载头像预览");
+        if (alive && revision === ticket) previewFailed.set(true);
       },
     );
   });
   async function run(action: () => Promise<void>) {
     if (busy()) return;
     busy.set(true);
+    previewFailed.set(false);
     message.set("");
     try {
       await action();
@@ -190,9 +194,9 @@ export function PhotoAvatar(props: {
           onPress={() => void run(remove)}
         />
       </If>
-      <If when={!!message()}>
+      <If when={!!feedback()}>
         <Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>
-          {message()}
+          {feedback()}
         </Text>
       </If>
     </View>

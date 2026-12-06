@@ -26,7 +26,7 @@ struct ReaderServices {
     let saved = try current()
     guard let values = input as? [String: Any], let operation = values["operation"] as? String
     else { throw invalid }
-    let feeds = store.activeFeeds
+    var feeds: [FeedDTO] { store.activeFeeds }
     let folders = store.folders
     func folderID() throws -> String? {
       if values["folderId"] is NSNull { return nil }
@@ -49,7 +49,7 @@ struct ReaderServices {
     }
     let id = values["id"] as? String ?? ""
     switch operation {
-    case "feeds": return try JSONSerialization.jsonObject(with: JSONEncoder().encode(feeds))
+    case "feeds": return try JSONSerialization.jsonObject(with: JSONEncoder().encode(store.subscriptionFeeds))
     case "folders": return try JSONSerialization.jsonObject(with: JSONEncoder().encode(folders))
     case "addFeed":
       guard let value = values["url"] as? String, let url = URL(string: value),

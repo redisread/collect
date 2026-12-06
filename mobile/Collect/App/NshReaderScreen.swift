@@ -90,10 +90,10 @@ private struct ReaderSurface: UIViewRepresentable {
     var snapshot: [String: Any] = [
       "articles": store.articles.map(row), "status": store.status,
       "folders": store.folders.map { ["id": $0.id, "name": $0.name] },
-      "feeds": store.activeFeeds.map {
+      "feeds": store.subscriptionFeeds.map {
         [
           "id": $0.id, "title": $0.title, "autoExtract": $0.autoExtract ?? false,
-          "folderId": $0.folderId as Any? ?? NSNull(),
+          "folderId": $0.folderId as Any? ?? NSNull(), "unreadCount": $0.unreadCount as Any? ?? NSNull(),
         ] as [String: Any]
       },
     ]

@@ -12,6 +12,15 @@ final class LibraryStore {
   var feeds: [FeedDTO] = []
   var folders: [FolderDTO] = []
   var activeFeeds: [FeedDTO] { feeds.filter { $0.unsubscribedAt == nil } }
+  private var unreadByFeed: [String: Int]?
+  var subscriptionFeeds: [FeedDTO] {
+    guard let unreadByFeed else { return activeFeeds }
+    return activeFeeds.map { feed in
+      var feed = feed
+      feed.unreadCount = unreadByFeed[feed.id, default: 0]
+      return feed
+    }
+  }
   private(set) var catalogRevision = 0
   @ObservationIgnored private var progressUpload: Task<Void, Never>?
   var status = ""
@@ -67,6 +76,7 @@ final class LibraryStore {
       try SessionVault.clear()
       session = nil
       articles = []
+      unreadByFeed = nil
       feeds = []
       folders = []
       records = [:]
@@ -85,17 +95,18 @@ final class LibraryStore {
     let changes = try pending(owner)
     records = Dictionary(uniqueKeysWithValues: stored.map { ($0.articleID, $0) })
     var values = try stored.map { try $0.decode() }
+    var counts: [String: Int] = [:]
     for index in values.indices {
       for change in changes where change.articleID == values[index].id {
         if let field = ArticleField(rawValue: change.field) {
           values[index].set(field, value: change.value)
         }
       }
+      if values[index].isRead != true { counts[values[index].feedId, default: 0] += 1 }
     }
     articleSortOrder = "desc"
-    if let catalog = try context.fetch(
-      FetchDescriptor<CachedCatalog>(predicate: #Predicate { $0.owner == owner })
-    ).first {
+    let cachedCatalog = try catalog(owner)
+    if let catalog = cachedCatalog {
       conflicts = catalog.notices
       feeds = try JSONDecoder().decode([FeedDTO].self, from: catalog.feeds)
       folders = try JSONDecoder().decode([FolderDTO].self, from: catalog.folders)
@@ -105,7 +116,13 @@ final class LibraryStore {
         language = preferences.translationTargetLanguage
         articleSortOrder = preferences.articleSortOrder == "asc" ? "asc" : "desc"
       }
+    } else {
+      feeds = []
+      folders = []
+      conflicts = []
     }
+    // A committed sync cursor means all metadata pages for this owner are present.
+    unreadByFeed = cachedCatalog?.syncCursor == nil ? nil : counts
     articles = values.sorted { left, right in
       let leftDate = left.publicationDate
       let rightDate = right.publicationDate
@@ -123,7 +140,7 @@ final class LibraryStore {
     }
     let lastArticle = articles.first { $0.id == last?.articleID }
     let snapshot = WidgetSnapshot(
-      unread: articles.filter { $0.isRead != true }.count,
+      unread: counts.values.reduce(0, +),
       recent: articles.prefix(4).map { .init(id: $0.id, title: $0.title) },
       continueReading: lastArticle.map { .init(id: $0.id, title: $0.title) }, updatedAt: .now)
     try snapshot.write()

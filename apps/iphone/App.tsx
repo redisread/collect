@@ -38,7 +38,7 @@ import type { Article, Feed } from "../client/api";
 type Field = "isRead" | "isStarred" | "isReadLater" | "readingProgress";
 type Catalog = {
   articles: Article[];
-  feeds: Feed[];
+  feeds: (Feed & { unreadCount?: number | null })[];
   folders: { id: string; name: string }[];
   status: string;
   articleLink?: string;
@@ -51,6 +51,18 @@ function Library() {
     folders: [],
     status: "",
   });
+  const feedsById = computed(() => new Map(catalog().feeds.map((feed) => [feed.id, feed])));
+  const directory = {
+    ...subscriptions,
+    feeds: async () => (await subscriptions.feeds()).map((feed) => ({
+      ...feed,
+      // A read receipt can arrive while this folder is expanded.
+      get unreadCount() {
+        const current = feedsById().get(feed.id);
+        return current ? current.unreadCount : feed.unreadCount;
+      },
+    })),
+  };
   const selected = signal<ReaderArticle | null>(null);
   const error = signal("");
   const scope = signal("all");
@@ -370,7 +382,7 @@ function Library() {
         <Subscriptions
           tab={tab()}
           onTab={(value) => tab.set(value)}
-          operations={subscriptions}
+          operations={directory}
           onExpired={() => error.set("请重新登录")}
           onBack={() => managing.set(false)}
           onBrowse={(type, id) => {
@@ -539,10 +551,7 @@ function Library() {
             <ArticleRow
               article={article()}
               layout="compact"
-              source={
-                catalog().feeds.find((feed) => feed.id === article().feedId)
-                  ?.title
-              }
+              source={feedsById().get(article().feedId)?.title}
               onRef={(ref, id) => registerRow(id, ref)}
               menu={{
                 open: rowMenu() === article().id,
@@ -609,7 +618,7 @@ function Library() {
                 renderBody={renderBody}
               />
             )}
-            feed={catalog().feeds.find((f) => f.id === a().feedId)}
+            feed={feedsById().get(a().feedId)}
             onAutoExtract={() => nativeAction("enableExtraction", a().id)}
             onRef={() => {}}
             registerFlush={() => {}}

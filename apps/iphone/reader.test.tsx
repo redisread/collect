@@ -58,6 +58,36 @@ test("row commands operate on an unread article without opening it", async () =>
   ]);
 });
 
+test("folder disclosures sum available feed counts and refresh after mark-read", async () => {
+  const feeds = [
+    { id: "a", title: "First", folderId: "work", unreadCount: 2 },
+    { id: "b", title: "Second", folderId: "work", unreadCount: 1 },
+    { id: "c", title: "Loose", folderId: null, unreadCount: 0 },
+    { id: "d", title: "Unknown", folderId: "partial", unreadCount: null },
+  ];
+  const app = await reader({ library: { ...catalog, feeds }, subscription: ({ operation, id }: { operation: string; id?: string }) => {
+    if (operation === "folders") return [{ id: "work", name: "Work" }, { id: "partial", name: "Partial" }];
+    if (operation === "feeds") return feeds.map(feed => ({ ...feed, feedUrl: "https://example.test/" + feed.id }));
+    if (operation === "readFolder") {
+      for (const feed of feeds) if (feed.folderId === id) feed.unreadCount = 0;
+      return true;
+    }
+    throw new Error(operation);
+  } });
+  await app.press("管理订阅"); await app.press("文件夹");
+  const hint = (label: string) => app.accessibility(`label:${label}`)?.description;
+  expect(hint("阅读 Work")).toBe("3 篇未读");
+  expect(hint("阅读未分类")).toBe("0 篇未读");
+  expect(!!hint("阅读 Partial")).toBe(false);
+  await app.press("展开Work的订阅"); await app.press("展开未分类的订阅");
+  expect(hint("阅读 First")).toBe("2 篇未读");
+  expect(hint("阅读 Loose")).toBe("0 篇未读");
+  await app.press("全部标为已读 Work");
+  await app.host.send("catalog", { ...catalog, feeds });
+  expect(hint("阅读 Work")).toBe("0 篇未读");
+  expect(hint("阅读 First")).toBe("0 篇未读");
+});
+
 const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aE1sAAAAASUVORK5CYII=";
 
 test("profile refresh clears an already displayed cached avatar", async () => {
@@ -82,6 +112,44 @@ test("a pending avatar read cannot repopulate the refreshed profile", async () =
   expect(app.host.calls().map(({ data }) => data)).toEqual([{ operation: "avatarRead" }]);
   expect(app.shows("移除头像")).toBe(false);
   expect(app.shows("当前头像")).toBe(false);
+});
+
+const previewError = "无法加载头像预览";
+
+function failedAvatarRead(waitForRefresh: boolean) {
+  return open("./tests/AvatarProfileRefresh.tsx", { platform: "ios", host: {
+    params: { waitForRefresh },
+    handlers: { settings: ({ operation }: { operation: string }) => {
+      throw new Error(operation === "avatarRemove" ? "移除失败，请重试" : "头像不存在");
+    } },
+  } });
+}
+
+test("avatar read rejection before profile removal clears its visible error", async () => {
+  const app = await failedAvatarRead(true);
+  await app.waitFor(previewError);
+  await app.host.send("profileRemoved");
+  expect(app.shows(previewError)).toBe(false);
+  expect(app.shows("移除头像")).toBe(false);
+});
+
+test("avatar read rejection after profile removal stays silent", async () => {
+  const app = await failedAvatarRead(false);
+  await app.waitFor("选择头像");
+  expect(app.host.calls().map(({ data }) => data)).toEqual([{ operation: "avatarRead" }]);
+  expect(app.shows("移除头像")).toBe(false);
+  expect(app.shows(previewError)).toBe(false);
+});
+
+test("avatar removal by profile refresh preserves action feedback", async () => {
+  const app = await failedAvatarRead(true);
+  await app.waitFor(previewError);
+  await app.press("移除头像");
+  const feedback = "text:/移除失败，请重试/";
+  await app.waitFor(feedback);
+  await app.host.send("profileRemoved");
+  expect(app.shows(feedback)).toBe(true);
+  expect(app.shows(previewError)).toBe(false);
 });
 
 for (const completion of ["confirmOPML", "refreshOPML"]) {
