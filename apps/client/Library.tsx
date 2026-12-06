@@ -9,11 +9,13 @@ import { openUrl, PanResponder, type ViewRef } from "nsh";
 import { Action } from "./Action";
 import { SearchForm } from "./SearchForm";
 import { translateInBrowser } from "../../frontend/src/lib/translate-browser";
-import { ArticleDocument } from "./ArticleDocument";
+import { ArticleDocument, documentOwner, type TranslationView } from "./ArticleDocument";
 import { Reader } from "./Reader";
 import { focusRow, readRoute, writeRoute, type Route } from "./navigation";
 
-export function Library(props: { onExpired: () => void; onLogout: () => void; onManage: () => void; onSettings: () => void }) {
+export type SettingsReturn = { direct: boolean; reader?: { article: string; owner: string; view?: TranslationView } };
+
+export function Library(props: { onExpired: () => void; onLogout: () => void; onManage: () => void; onSettings: (state: SettingsReturn) => void; takeSettingsReturn: () => SettingsReturn | undefined }) {
   const route = signal(readRoute());
   const feeds = signal<Feed[]>([]);
   const groups = signal<SmartGroup[]>([]);
@@ -35,6 +37,15 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   const loading = signal(false);
   const error = signal("");
   const wide = () => windowSize().width >= 900;
+  let returning = props.takeSettingsReturn();
+  let focusSettings = !!returning?.direct && !wide();
+  let restoredView: TranslationView | undefined;
+  let readView: (() => TranslationView | undefined) | undefined;
+  function attachSettings(ref: ViewRef) {
+    if (!focusSettings || wide()) return;
+    focusSettings = false;
+    ref.focus();
+  }
   const inColumns = () => wide() && !!route().article;
   const railWidth = () => Math.max(188, Math.min(248, windowSize().width * 0.17));
   // Disclosure belongs to the signed-in library instance and survives route changes.
@@ -202,6 +213,10 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   async function show(target: Route, refresh = false) {
     if (route().article && !target.article && !target.subscriptions) returnFocus = route().article;
     if (target.article !== route().article) {
+      focusSettings = false;
+      returning = undefined;
+      restoredView = undefined;
+      readView = undefined;
       readerTools.set(false);
       removedIndex.set(null);
     }
@@ -242,6 +257,12 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
         if (pending) {
           item.readingProgress = pending.value;
           void saveProgress(item.id, pending.value, pending.keys);
+        }
+        if (returning?.reader) {
+          const saved = returning.reader;
+          if (saved.article === item.id && saved.owner === documentOwner(item)) restoredView = saved.view;
+          else focusSettings = false;
+          returning = undefined;
         }
         active.set(item);
         articles.update(rows=>rows.map(row=>row.id===item.id ? {...row,isRead:item.isRead} : row));
@@ -363,7 +384,12 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     } catch (cause) { if (ticket === originalRequest) failed(cause, "无法打开原文，请重试"); }
   }
   function original() { if (active()) void openOriginal(active()!.id); }
-  async function settings() { flushReader?.(); await writes; if (alive) props.onSettings(); }
+  async function settings(direct: boolean) {
+    flushReader?.(); await writes;
+    if (!alive) return;
+    const item = active(), owner = item && documentOwner(item);
+    props.onSettings({ direct, reader: item && owner ? { article: item.id, owner, view: readView?.() } : undefined });
+  }
   async function edge(last: boolean) {
     const ticket = generation;
     while (last && articles().length < total() && !loading()) {
@@ -468,7 +494,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
         <If when={!wide() && !route().article}>
           <LibraryControl icon="folder" label={route().subscriptions ? "返回列表" : "选择订阅"} onPress={() => route().subscriptions ? list() : go({ ...route(), article: "", subscriptions: true })} />
         </If>
-        <If when={!wide()}><Action toolbar label="设置" onPress={settings} /></If>
+        <If when={!wide()}><Action toolbar label="设置" onRef={attachSettings} onPress={() => settings(true)} /></If>
         <LibraryControl icon="menu" name="更多选项" label={wide() ? "更多选项" : "更多"} expanded={menu()} onRef={ref => { menuTrigger = ref; }}
           onPress={() => { searching.set(false); readerTools.set(false); menu.set(!menu()); }} />
       </View>
@@ -477,7 +503,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       <Action label="快捷键" onPress={()=>help.set(!help())} />
       <Action label="刷新" onPress={refresh} />
       <Action label="管理订阅" onPress={async () => { flushReader?.(); await writes; props.onManage(); }} />
-      <Action label="个人设置" onPress={settings} />
+      <Action label="个人设置" onPress={() => settings(false)} />
       <Action label="退出登录" onPress={async () => { flushReader?.(); await writes; props.onLogout(); }} />
     </Toolbar></If>
     <If when={help()}><Text style={{ color: foreground() }}>J / K 上下篇，^ / $ 第一篇或末篇，gg / G 正文顶部或底部，M 已读，S 收藏，L 稍后读，O 原文，E 提取，T 翻译，V 切换原文、译文和双语，R 刷新，/ 搜索，1 / 2 / 3 切换栏，Esc 返回，? 帮助。</Text></If>
@@ -546,9 +572,10 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
         <View style={{ flex: 1, minWidth: 0, paddingHorizontal: wide() ? 24 : 12, paddingVertical: wide() ? 20 : 8 }}>
           <View style={{ flex: 1, width: "100%", maxWidth: 780, alignSelf: "center" }}>
           <Each of={active() ? [active()!] : []} key={item => item.id + ":" + (item.content ?? "")}>{item =>
-            <Reader renderDocument={renderBody=><ArticleDocument browserTranslate={translateInBrowser} hideTools={!readerTools()} article={item()} renderBody={renderBody}/>} navigation={{
+            <Reader renderDocument={renderBody=><ArticleDocument browserTranslate={translateInBrowser} restoredView={restoredView}
+              registerView={read => { readView = read; restoredView = undefined; }} hideTools={!readerTools()} article={item()} renderBody={renderBody}/>} navigation={{
               next: (removedIndex() ?? (articles().findIndex(a => a.id === item().id) + 1)) < total() ? () => { void step(1); } : undefined,
-              settings: wide() ? undefined : settings,
+              settings: wide() ? undefined : () => settings(true), onSettingsRef: attachSettings,
               toolsVisible: readerTools(),
               onToolsRef: ref => { toolsTrigger = ref; },
               toggleTools: () => { searching.set(false); menu.set(false); readerTools.set(!readerTools()); },

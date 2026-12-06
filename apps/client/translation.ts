@@ -45,13 +45,15 @@ export async function translateArticle(
   alive: () => boolean,
   progress: (done: number, total: number) => void,
   onDefaultFailure: (account: string, language: string) => void,
+  cache?: { owner: string; outputs: ReadonlyMap<string, Output> },
 ) {
   const account = (await api.profile()).id;
-  const [settings, providers] = await Promise.all([
-    api.preferences(account),
-    translations.providers(account),
-  ]);
-  const targetLang = settings.translationTargetLanguage;
+  if (cache && cache.owner !== account) throw new Error("账号已切换，请重新打开文章");
+  const targetLang = (await api.preferences(account)).translationTargetLanguage;
+  if (!alive()) return null;
+  const cached = cache?.outputs.get(targetLang);
+  if (cached) return cached;
+  const providers = await translations.providers(account);
   const profile = providers.profiles.find((p) => p.id === providers.activeProfileId);
   if (!alive()) return null;
   if (!profile) {

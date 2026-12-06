@@ -6,7 +6,7 @@ export type RenderBody = (body: JSX.Element) => JSX.Element;
 import type { Article, Feed } from "./api";
 import { Action } from "./Action";
 
-export function Reader(props: { renderDocument: (renderBody: RenderBody) => JSX.Element; navigation?: { next?: () => void; settings?: () => void; toolsVisible: boolean; onToolsRef: (ref: ViewRef) => void; toggleTools: () => void }; immediateProgress?: boolean; compactToolbar?: boolean; article: Article; feed?: Feed; onAutoExtract:()=>void; onRef:(ref:ViewRef)=>void; onBack: () => void; onStar: () => void; onLater: () => void; onRead: () => void; onOriginal: () => void; onExtract: () => void; registerFlush: (flush: (() => void) | undefined) => void; onProgress: (id: string, value: number) => Promise<void> }) {
+export function Reader(props: { renderDocument: (renderBody: RenderBody) => JSX.Element; navigation?: { next?: () => void; settings?: () => void; onSettingsRef?: (ref: ViewRef) => void; toolsVisible: boolean; onToolsRef: (ref: ViewRef) => void; toggleTools: () => void }; immediateProgress?: boolean; compactToolbar?: boolean; article: Article; feed?: Feed; onAutoExtract:()=>void; onRef:(ref:ViewRef)=>void; onBack: () => void; onStar: () => void; onLater: () => void; onRead: () => void; onOriginal: () => void; onExtract: () => void; registerFlush: (flush: (() => void) | undefined) => void; onProgress: (id: string, value: number) => Promise<void> }) {
   const id = props.article.id;
   const percent = signal(props.article.readingProgress ?? 0);
   let scroller: ScrollRef | undefined;
@@ -56,7 +56,7 @@ export function Reader(props: { renderDocument: (renderBody: RenderBody) => JSX.
       </Toggle>
       <If when={!!props.navigation?.next}><Action toolbar={!!props.navigation} label="下一篇" onPress={() => props.navigation?.next?.()} /></If>
       <If when={!!props.navigation}><Action toolbar={!!props.navigation} expanded={props.navigation?.toolsVisible} onRef={ref => props.navigation?.onToolsRef(ref)} label={props.navigation?.toolsVisible ? "收起工具" : "工具"} onPress={() => props.navigation?.toggleTools()} /></If>
-      <If when={!!props.navigation?.settings}><Action toolbar label="设置" onPress={() => props.navigation?.settings?.()} /></If>
+      <If when={!!props.navigation?.settings}><Action toolbar label="设置" onRef={ref => props.navigation?.onSettingsRef?.(ref)} onPress={() => props.navigation?.settings?.()} /></If>
       <Text style={{ color: muted(), fontSize: 12, marginStart: "auto" }}>{percent()}%</Text>
     </View>
     <If when={!props.navigation || props.navigation.toolsVisible}>

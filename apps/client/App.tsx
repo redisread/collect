@@ -5,7 +5,7 @@ import { readRoute, writeRoute, type ManageTab } from "./navigation";
 import { Subscriptions } from "./Subscriptions";
 import { Settings } from "./Settings";
 import { foreground, muted, paper, restoreAppearance } from "./appearance";
-import { Library } from "./Library";
+import { Library, type SettingsReturn } from "./Library";
 import { PwaControls } from "./PwaControls";
 import { Action } from "./Action";
 
@@ -16,6 +16,17 @@ function App() {
   const error = signal("");
 
   const manageTab = signal<ManageTab>(readRoute().manage ?? "feeds");
+  // One in-memory round trip, not an account cache or a deep-link instruction.
+  let settingsReturn: { route: string; state: SettingsReturn } | undefined;
+  function openSettings(state: SettingsReturn) {
+    settingsReturn = { route: JSON.stringify(readRoute()), state };
+    manage("settings");
+  }
+  function takeSettingsReturn() {
+    const saved = settingsReturn;
+    settingsReturn = undefined;
+    return saved?.route === JSON.stringify(readRoute()) ? saved.state : undefined;
+  }
   function syncScreen() {
     const tab = readRoute().manage;
     manageTab.set(tab ?? "feeds");
@@ -33,6 +44,7 @@ function App() {
   function expired() { clearSession(); error.set("登录已过期，请重新登录"); }
 
   function clearSession() {
+    settingsReturn = undefined;
     screen.set("login");
   }
 
@@ -73,7 +85,7 @@ function App() {
         onSignedIn={email => { lastEmail.set(email); syncScreen(); }} />
     </If>
     <If when={screen() === "library"}>
-      <Library onSettings={() => manage("settings")} onManage={() => manage("feeds")} onExpired={expired}
+      <Library onSettings={openSettings} takeSettingsReturn={takeSettingsReturn} onManage={() => manage("feeds")} onExpired={expired}
         onLogout={() => run(async () => { await api.logout(); writeRoute({ feed: "", article: "", subscriptions: false }, true); clearSession(); }, "退出失败，请重试")} />
     </If>
     <If when={screen() === "manage" && manageTab() === "history"}><Settings historyOnly onBack={() => manage(undefined, true)} onExpired={expired} /></If>

@@ -57,7 +57,7 @@ export async function installFixture(context, origin) {
       else if (row && method === 'PUT' && action === 'progress') row.readingProgress = request.postDataJSON().progress;
       else if (row && method === 'PUT' && !action && typeof request.postDataJSON().isStarred === 'boolean') row.isStarred = request.postDataJSON().isStarred;
       else return route.fulfill({ status: 404, json: { error: `Unexpected ${method} ${path}` } });
-      data = { ...row, content, url: `${origin}/sample/${id}` };
+      data = { ...row, userId: account, content, url: `${origin}/sample/${id}` };
     }
     return reply({ success: true, data });
   });

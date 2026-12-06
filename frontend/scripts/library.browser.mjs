@@ -301,23 +301,122 @@ for (const width of [320, 390]) {
   });
 }
 
-regression('phone settings can be reached directly and Back preserves the originating article', async t => {
-  const { page, button } = await library(t, 320);
-  await page.route(`${origin}/api/profile`, route => route.fulfill({ json: { success: true, data: { id: 'reader', name: 'Reader', email: 'reader@example.test' } } }));
-  await page.route(`${origin}/api/settings`, route => route.fulfill({ json: { success: true, data: { articleSortOrder: 'desc', articleRetentionDays: 30 } } }));
-  async function enter() {
+for (const surface of ['list', 'subscriptions', 'reader']) {
+  regression(`phone settings restores ${surface} opener focus on browser and in-app Back`, async t => {
+    const { page, button } = await library(t, 320);
+    await page.route(`${origin}/api/profile`, route => route.fulfill({ json: { success: true, data: { id: 'reader', name: 'Reader', email: 'reader@example.test' } } }));
+    await page.route(`${origin}/api/settings`, route => route.fulfill({ json: { success: true, data: { articleSortOrder: 'desc', articleRetentionDays: 30 } } }));
+    const opener = button('设置');
+    const hasFocus = () => opener.evaluate(el => el === document.activeElement);
+    if (surface === 'reader') {
+      await page.goto(`${origin}/#manage=settings&article=a1`);
+      await page.reload(); // Deep-linked Settings: no opener in this session.
+      await page.getByRole('tab', { name: '阅读设置' }).waitFor();
+      await button('返回阅读器').press('Enter');
+    } else if (surface === 'subscriptions') await button('选择订阅').tap();
+    const content = surface === 'reader' ? page.getByLabel(body, { exact: true }).first() : button(surface === 'list' ? title : cityFeed);
+    await content.waitFor();
+    assert.ok(!await hasFocus(), 'Initial navigation must not focus Settings');
+    const from = new URLSearchParams(new URL(page.url()).hash.slice(1)).toString();
+    for (const back of ['browser', 'in-app']) {
+      await opener.press('Enter');
+      await page.getByRole('tab', { name: '阅读设置' }).waitFor();
+      if (back === 'browser') await page.goBack();
+      else await button('返回阅读器').press('Enter');
+      await content.waitFor();
+      assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).toString(), from);
+      assert.ok(await hasFocus(), `${back} Back should focus the visible ${surface} Settings button`);
+    }
+  });
+}
+
+regression('Settings preserves translated reading and reuses completed languages only for the same account and article', async t => {
+  const { page, button } = await library(t, 390);
+  let account = 'reader-a', language = 'en', providers = 0;
+  const writes = [];
+  const reply = (route, data) => route.fulfill({ json: { success: true, data } });
+  await page.route(`${origin}/api/profile`, r => reply(r, { id: account, name: 'Reader', email: 'reader@example.test' }));
+  await page.route(`${origin}/api/settings`, r => reply(r, { articleSortOrder: 'desc', articleRetentionDays: 30, translationTargetLanguage: language }));
+  await page.route(`${origin}/api/translations/history?*`, r => reply(r, { items: [], page: 1, total: 0 }));
+  await page.route(`${origin}/api/settings/translation`, r => { language = r.request().postDataJSON().targetLanguage; return reply(r, {}); });
+  await page.route(`${origin}/api/ai-profiles`, r => { providers++; return reply(r, { profiles: [], activeProfileId: null }); });
+  await page.route(`${origin}/api/translate`, r => {
+    const { articleId, targetLang } = r.request().postDataJSON();
+    const tag = `${account}/${articleId}/${targetLang}`;
+    writes.push(tag);
+    return reply(r, { targetLang, bilingualHtml: `<p>Both ${tag}</p>`,
+      translatedHtml: Array.from({ length: 45 }, (_, i) => `<p>Translation ${tag} ${i}</p>`).join('') });
+  });
+  const text = value => page.getByLabel(value, { exact: true }).first();
+  async function translate(id) {
+    await page.keyboard.press('t');
+    await text(`Both ${account}/${id}/${language}`).waitFor();
+    await button('工具').tap();
+    await button('只看译文').tap();
+    await button('收起工具').tap();
+    await text(`Translation ${account}/${id}/${language} 0`).waitFor();
+  }
+  async function enterSettings() {
     await button('设置').tap();
     await page.getByRole('tab', { name: '阅读设置' }).waitFor();
-    assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('manage'), 'settings');
   }
-  await enter();
-  await page.goBack();
+  async function changeLanguage(code) {
+    await page.getByRole('tab', { name: '翻译设置与历史' }).tap();
+    await page.getByRole('combobox', { name: '翻译目标语言' }).click();
+    const saved = page.waitForResponse(`${origin}/api/settings/translation`);
+    await page.getByRole('option', { name: code === 'en' ? 'English' : '法语', exact: true }).click();
+    await saved;
+    assert.equal(language, code);
+  }
   await button(title).tap();
-  await page.getByLabel(body, { exact: true }).first().waitFor();
-  await enter();
+  await text(body).waitFor();
+  await translate('a1');
+  await page.keyboard.press('Shift+g');
+  await text('100%').waitFor();
+  await enterSettings();
+  await changeLanguage('fr');
   await button('返回阅读器').tap();
-  await page.getByLabel(body, { exact: true }).first().waitFor();
-  assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('article'), 'a1');
+  await text('Translation reader-a/a1/en 0').waitFor();
+  await text('100%').waitFor();
+  assert.deepEqual(writes, ['reader-a/a1/en']);
+  await page.keyboard.press('t'); // Show original, then explicitly request the new target.
+  await text(body).waitFor();
+  await translate('a1');
+  await enterSettings();
+  await changeLanguage('en');
+  const beforeReuse = providers;
+  await page.goBack();
+  await text('Translation reader-a/a1/fr 0').waitFor();
+  await page.keyboard.press('t');
+  await text(body).waitFor();
+  await translate('a1');
+  assert.deepEqual(writes, ['reader-a/a1/en', 'reader-a/a1/fr']);
+  assert.equal(providers, beforeReuse, 'Settings return and cached English make no provider request');
+
+  await enterSettings();
+  // Another tab signs out, then a different account signs in with overlapping article ids.
+  await page.evaluate(async () => {
+    await fetch('/api/auth/sign-out', { method: 'POST' });
+    await fetch('/api/auth/sign-in/email', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'reader-b@example.test', password: 'local-preview' }) });
+  });
+  account = 'reader-b';
+  await page.goBack();
+  await text(body).waitFor();
+  assert.ok(!await button('设置').evaluate(el => el === document.activeElement));
+  await translate('a1');
+  await enterSettings();
+  language = 'fr';
+  await page.goBack();
+  await text('Translation reader-b/a1/en 0').waitFor();
+  await page.keyboard.press('t');
+  await text(body).waitFor();
+  await translate('a1');
+  await enterSettings();
+  await page.goto(`${origin}/#article=a2`);
+  await text(body).waitFor();
+  await translate('a2');
+  assert.deepEqual(writes, ['reader-a/a1/en', 'reader-a/a1/fr', 'reader-b/a1/en', 'reader-b/a1/fr', 'reader-b/a2/fr']);
 });
 
 regression('ten pages on a phone do not keep every loaded article mounted', async t => {
