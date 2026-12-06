@@ -603,6 +603,59 @@ for (const refreshed of [false, true]) {
   });
 }
 
+for (const source of ['full', 'summary']) {
+  regression(`changed ${source} text on Settings return invalidates translations of the previous text`, async t => {
+    const { page, button } = await library(t, 390);
+    const previous = 'First feed text', replacement = 'Updated publisher text';
+    let current = previous, language = 'en', providers = 0;
+    const writes = [];
+    const reply = (route, data) => route.fulfill({ json: { success: true, data } });
+    await page.route(`${origin}/api/articles/a1`, r => reply(r, { ...articles[0], userId: 'reader-a', isRead: true,
+      ...(source === 'full' ? { content: `<p>${current}</p>` } : { summary: current }) }));
+    await page.route(`${origin}/api/articles/a1/extract`, r => reply(r, { content: '' }));
+    await page.route(`${origin}/api/profile`, r => reply(r, { id: 'reader-a' }));
+    await page.route(`${origin}/api/settings`, r => reply(r, { translationTargetLanguage: language, articleRetentionDays: 30, articleSortOrder: 'desc' }));
+    await page.route(`${origin}/api/ai-profiles`, r => { providers++; return reply(r, { profiles: [] }); });
+    await page.route(`${origin}/api/translate`, r => {
+      const { targetLang, content } = r.request().postDataJSON();
+      writes.push([targetLang, content]);
+      const output = `<p>${targetLang} ${content === `<p>${previous}</p>` ? previous : replacement}</p>`;
+      return reply(r, { targetLang, translatedHtml: output, bilingualHtml: output });
+    });
+    const waitText = value => page.getByLabel(value, { exact: true }).first().waitFor();
+    async function translate() {
+      await button('工具').tap();
+      await button('双语阅读').tap();
+      if (source === 'summary') await button('仅翻译摘要').tap();
+      await waitText(`${language} ${current}`);
+      await button('收起工具').tap();
+    }
+    async function settings(target, text) {
+      await button('设置').tap();
+      await page.getByRole('tab', { name: '阅读设置' }).waitFor();
+      language = target;
+      current = text;
+      await page.goBack();
+    }
+    await button(title).tap();
+    await waitText(previous);
+    await translate();
+    await settings('fr', previous);
+    await waitText(`en ${previous}`);
+    await page.keyboard.press('t');
+    await waitText(previous);
+    await translate();
+    await settings('en', replacement);
+    await waitText(replacement);
+    assert.equal(providers, 2);
+    assert.deepEqual(writes, [['en', `<p>${previous}</p>`], ['fr', `<p>${previous}</p>`]]);
+    await translate();
+    assert.equal(providers, 3);
+    assert.deepEqual(writes[2], ['en', `<p>${replacement}</p>`]);
+    assert.equal(writes.length, 3);
+  });
+}
+
 regression('ten pages on a phone do not keep every loaded article mounted', async t => {
   const { page, button } = await library(t, 390);
   const rows = Array.from({ length: 300 }, (_, i) => ({ ...articles[0], id: `issue-${i}`, title: `虚拟列表示例 ${i + 1}` }));

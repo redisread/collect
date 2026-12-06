@@ -10,11 +10,16 @@ import { anchorOf, escapedHtml, selectionResolver, markedDocument } from "./mark
 type ReadingMode = "original" | "both" | "translated";
 type TranslationSource = "full" | "summary";
 type ActiveTranslation = { source: TranslationSource; output: Output };
+type SourceTranslations = { content: string; languages: Map<string, Output> };
 export type TranslationView = {
-  outputs: Record<TranslationSource, ReadonlyMap<string, Output>>;
+  outputs: Record<TranslationSource, SourceTranslations>;
   active: ActiveTranslation | null;
   mode: ReadingMode;
 };
+
+function translationsFor(content: string, saved?: SourceTranslations): SourceTranslations {
+  return saved?.content === content ? saved : { content, languages: new Map() };
+}
 
 // Web article detail includes the authenticated article owner; native/offline models need not.
 export function documentOwner(article: Article) {
@@ -38,22 +43,38 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
   const pausing = signal(false);
   const translating = signal(false);
   const restored = props.restoredView;
-  const outputs = { full: new Map(restored?.outputs.full), summary: new Map(restored?.outputs.summary) };
   const owner = documentOwner(props.article);
-  const hasBody = props.article.content || props.article.contentText;
-  const active = signal<ActiveTranslation | null>(restored?.active?.source === "summary" && hasBody ? null : restored?.active ?? null);
+  const extracted = signal("");
+  const fullHtml = () => extracted() || props.article.content || (props.article.contentText ? escapedHtml(props.article.contentText) : "");
+  const summaryHtml = () => props.article.summary ? escapedHtml(props.article.summary) : "";
+  // Bodyless detail cannot establish whether a previously extracted full source has changed.
+  const outputs = {
+    full: translationsFor(fullHtml() || restored?.outputs.full.content || "", restored?.outputs.full),
+    summary: translationsFor(summaryHtml(), restored?.outputs.summary),
+  };
+  function currentEntry(entry?: ActiveTranslation | null) {
+    if (!entry || (entry.source === "summary" && fullHtml())) return null;
+    return outputs[entry.source].languages.get(entry.output.targetLang) === entry.output ? entry : null;
+  }
+  const active = signal<ActiveTranslation | null>(currentEntry(restored?.active));
   const translation = () => active()?.output;
   const view = signal<ReadingMode>(active() && restored ? restored.mode : "original");
+  function observeSource(source: TranslationSource, content: string) {
+    outputs[source] = translationsFor(content, outputs[source]);
+    if (active() && !currentEntry(active())) {
+      view.set("original");
+      active.set(null);
+    }
+  }
   function useOutput(output: Output, source: TranslationSource) {
-    outputs[source].set(output.targetLang, output);
+    outputs[source].languages.set(output.targetLang, output);
     active.set({ output, source });
   }
-  props.registerView?.(() => outputs.full.size || outputs.summary.size ? { outputs, active: active(), mode: view() } : undefined);
+  props.registerView?.(() => outputs.full.languages.size || outputs.summary.languages.size ? { outputs, active: active(), mode: view() } : undefined);
   effect(() => {
     const cached = props.initialTranslation;
     if (cached) useOutput(cached, "full");
   });
-  const extracted = signal("");
   const fallback = signal<{account: string; language: string; source: TranslationSource; content: string} | null>(null);
   const summaryAllowed = signal(false);
   let controller: AbortController | undefined;
@@ -63,7 +84,7 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
   cleanup(() => { alive = false; controller?.abort(); });
   const annotations = props.services ?? api;
   const articleId = props.article.id;
-  const html = computed(() => extracted() || props.article.content || escapedHtml(props.article.contentText || props.article.summary || "暂无正文"));
+  const html = computed(() => fullHtml() || summaryHtml() || escapedHtml("暂无正文"));
   const source = () => view() === "original" ? "original" : (view() === "translated" ? "translated:" : "") + translation()!.targetLang;
   const bilingual = computed(() => translation()?.bilingualHtml.replaceAll('<span class="translation-text"', '<br><span class="translation-text"') ?? "");
   const document = computed(() => TextView.parseHtml(view() === "both" ? bilingual() : view() === "translated" ? translation()!.translatedHtml : html()));
@@ -129,25 +150,30 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
     const current = () => alive && !request.signal.aborted;
     const retry = browser ? fallback() : null;
     const source: TranslationSource = retry?.source ?? (summary ? "summary" : "full");
+    const knownContent = source === "summary" ? summaryHtml() : fullHtml();
+    if (knownContent) observeSource(source, knownContent);
     async function sourceHtml() {
-      if (source === "summary") return escapedHtml(props.article.summary ?? "");
-      if (!props.article.content && !props.article.contentText && !extracted()) {
+      if (knownContent) return knownContent;
+      if (source === "full") {
         try {
           const item = await api.extract(articleId);
           if (!current()) return "";
           if (!item.content) throw new Error("未提取到正文");
-          extracted.set(item.content); summaryAllowed.set(false);
+          extracted.set(item.content);
+          observeSource("full", item.content);
+          summaryAllowed.set(false);
+          return item.content;
         } catch (error) {
           if (current()) summaryAllowed.set(!!props.article.summary);
           throw error;
         }
       }
-      return html();
+      throw new Error("暂无摘要");
     }
     try {
       let result: Output | null;
       if (props.services) { result = await props.services.translate(articleId); }
-      else if (retry && props.browserTranslate) {
+      else if (retry && retry.content === outputs[source].content && props.browserTranslate) {
         const value = await props.browserTranslate(retry.content, retry.language, request.signal);
         if (!current()) return;
         result = value;
@@ -155,7 +181,7 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
       } else {
         fallback.set(null);
         result = await translateArticle(articleId, sourceHtml, current, (done,total) => progress.set(done + "/" + total),
-          (account, language, content) => fallback.set({ account, language, content, source }), owner ? { owner, outputs: outputs[source] } : undefined);
+          (account, language, content) => fallback.set({ account, language, content, source }), owner ? { owner, outputs: outputs[source].languages } : undefined);
       }
       if (!current() || !result) return;
       if (!result.bilingualHtml) throw new Error("没有可显示的译文");
