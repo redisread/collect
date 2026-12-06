@@ -149,15 +149,12 @@ final class OfflineLibrary implements AutoCloseable {
         List<String> bodies = ids("SELECT id FROM documents WHERE kind='article'");
         Set<String> folderFeeds = folderId == null ? null : cachedFolderFeeds(folderId);
         if (folderId != null && folderFeeds == null) return null;
+        JSONArray scopedRows = null;
         if (folderId != null) {
-            // An explicitly cached empty folder page is useful offline. Require
-            // the exact scope and cursor so unrelated cached pages cannot imply
-            // that a folder is empty.
+            // Keep the exact empty response as a fallback for a folder with no
+            // matching cached rows. Newer rows from other cached scopes must win.
             JSONObject scopedPage = read("page", "folder:" + folderId + ":" + after);
-            JSONArray scopedRows = scopedPage == null ? null : scopedPage.optJSONArray("articles");
-            if (scopedRows != null && scopedRows.length() == 0) {
-                return new JSONObject().put("articles", new JSONArray()).put("next", JSONObject.NULL);
-            }
+            scopedRows = scopedPage == null ? null : scopedPage.optJSONArray("articles");
         }
         if (pages.isEmpty() && bodies.isEmpty()) return null;
         TreeMap<String, JSONObject> rows = new TreeMap<>();
@@ -178,7 +175,10 @@ final class OfflineLibrary implements AutoCloseable {
             item.remove("images");
             rows.put(id, item);
         }
-        if (rows.isEmpty()) return null;
+        if (rows.isEmpty()) {
+            if (scopedRows == null || scopedRows.length() != 0) return null;
+            return new JSONObject().put("articles", new JSONArray()).put("next", JSONObject.NULL);
+        }
         JSONArray page = new JSONArray();
         Object next = JSONObject.NULL;
         for (JSONObject row : rows.tailMap(after, false).values()) {
