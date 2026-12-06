@@ -32,6 +32,8 @@ function App() {
   const searchQuery = signal("");
   const searchError = signal("");
   const searchSubmitted = signal(false);
+  const searchReloading = signal(false);
+  const searchNeedsReload = signal(false);
   const searchPageNumber = signal(1);
   const searchTotal = signal(0);
   let searchGeneration = 0;
@@ -138,6 +140,8 @@ function App() {
     searchTotal.set(0);
     searchError.set("");
     searchSubmitted.set(false);
+    searchReloading.set(false);
+    searchNeedsReload.set(false);
     message.set("");
   }
 
@@ -147,7 +151,7 @@ function App() {
   }
 
   async function reloadSearchResults() {
-    if (!searchOpen() || !searchSubmitted() || !searchQuery().trim()) return;
+    if (searchReloading() || !searchOpen() || !searchSubmitted() || !searchQuery().trim()) return;
     const query = searchQuery().trim();
     const scope = searchScope();
     const ticket = ++searchGeneration;
@@ -155,6 +159,8 @@ function App() {
     const articles: Row[] = [];
     let total = 0;
     let lastPage = 0;
+    searchReloading.set(true);
+    searchNeedsReload.set(true);
     searchError.set("");
     try {
       for (let page = 1; page <= pagesToRestore; page++) {
@@ -168,16 +174,20 @@ function App() {
       searchRows.set(articles);
       searchPageNumber.set(lastPage);
       searchTotal.set(total);
+      searchNeedsReload.set(false);
     } catch (error) {
       if (ticket !== searchGeneration || !searchOpen()) return;
       if (!(await call<{signedIn: boolean}>("session").catch(() => ({signedIn: false}))).signedIn) { reset(); return; }
       searchError.set(error instanceof Error ? error.message : "联网搜索失败，请重试");
+    } finally {
+      if (ticket === searchGeneration) searchReloading.set(false);
     }
   }
 
   async function submitSearch(pageNumber = 1) {
     if (!searchQuery().trim()) { searchError.set("请输入关键词"); return; }
-    if (busy()) return;
+    if (busy() || searchReloading()) return;
+    if (pageNumber > 1 && searchNeedsReload()) { await reloadSearchResults(); return; }
     const query = searchQuery().trim();
     const ticket = ++searchGeneration;
     busy.set(true);
@@ -190,6 +200,7 @@ function App() {
       searchRows.set(pageNumber === 1 ? result.articles : [...searchRows(), ...result.articles]);
       searchPageNumber.set(pageNumber);
       searchTotal.set(result.total);
+      if (pageNumber === 1) searchNeedsReload.set(false);
       directoryOpen.set(false);
     } catch (error) {
       if (ticket !== searchGeneration || !searchOpen()) return;
@@ -209,6 +220,8 @@ function App() {
     searchTotal.set(0);
     searchError.set("");
     searchSubmitted.set(false);
+    searchReloading.set(false);
+    searchNeedsReload.set(false);
   }
 
   function changeSearchRange() { closeSearch(); }
@@ -379,7 +392,7 @@ function App() {
           onChange={({value}) => {
             searchGeneration++;
             searchQuery.set(value); searchRows.set([]); searchPageNumber.set(1); searchTotal.set(0);
-            searchError.set(""); searchSubmitted.set(false);
+            searchError.set(""); searchSubmitted.set(false); searchReloading.set(false); searchNeedsReload.set(false);
           }} onSubmit={() => void submitSearch(1)}
           style={{...inputColors(), minHeight: 48}}/>
         <View style={{flexDirection: "row", gap: 8}}>
@@ -422,7 +435,11 @@ function App() {
         <If when={!searchOpen() && rows().length === 0 && offlinePage()}><Text style={{color: foreground()}}>此订阅没有可用的离线文章</Text></If>
         <If when={!searchOpen() && rows().length === 0 && !offlinePage()}><Text style={{color: foreground()}}>暂无文章</Text></If>
         <If when={!searchOpen() && !!next()}><Action label="加载更多" onPress={() => void run(() => load(next()!, selectedFeedId(), selectedFolderId()))}/></If>
-        <If when={searchOpen() && searchRows().length > 0 && searchRows().length < searchTotal()}>
+        <If when={searchOpen() && searchReloading()}><Text accessibilityLiveRegion="polite" style={{color: foreground()}}>正在恢复搜索结果…</Text></If>
+        <If when={searchOpen() && searchNeedsReload() && !searchReloading()}>
+          <Action label="重试恢复搜索结果" onPress={() => void reloadSearchResults()}/>
+        </If>
+        <If when={searchOpen() && !searchNeedsReload() && !searchReloading() && searchRows().length > 0 && searchRows().length < searchTotal()}>
           <Action label="加载更多搜索结果" onPress={() => void submitSearch(searchPageNumber() + 1)}/>
         </If>
       </Scroll>
