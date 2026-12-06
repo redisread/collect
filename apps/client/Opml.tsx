@@ -13,11 +13,14 @@ export function Opml(props: { onImported?: (jobIds: string[]) => Promise<boolean
   const guidance = signal("");
   const busy = signal(false);
   const details = signal(false);
-  let retryId = "";
+  let retry: () => void = () => history();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let generation = 0;
-  let alive = true;
-  cleanup(() => { alive = false; generation++; clearTimeout(timer); });
+  const lifetime = new AbortController();
+  cleanup(() => { lifetime.abort(); clearTimeout(timer); });
+
+  function readJob(id: string) {
+    return opmlRequest<ImportJob>("/jobs/" + encodeURIComponent(id), { signal: lifetime.signal });
+  }
 
   function reconcileImports(recent: ImportSummary[], detail?: ImportJob) {
     if (!props.onImported) return;
@@ -28,19 +31,18 @@ export function Opml(props: { onImported?: (jobIds: string[]) => Promise<boolean
   }
 
   async function perform(action: () => Promise<ImportJob | null>, includeHistory = false) {
-    if (busy()) return;
-    const ticket = ++generation;
+    if (busy() || lifetime.signal.aborted) return;
     clearTimeout(timer);
     busy.set(true); error.set("");
     try {
       const job = await action();
-      if (ticket !== generation || !job) return;
+      if (lifetime.signal.aborted || !job) return;
       const previous = current();
       const justCompleted = previous?.id === job.id && previous.status !== "completed";
-      guidance.set(""); current.set(job); retryId = job.id;
+      guidance.set(""); current.set(job); retry = () => show(job.id);
       jobs.update(rows => [job, ...rows.filter(row => row.id !== job.id)].slice(0, 20));
       const refreshed = await reconcileImports(includeHistory ? jobs() : [], job);
-      if (ticket !== generation) return;
+      if (lifetime.signal.aborted) return;
       if (job.status === "completed") {
         if (!job.imported) {
           guidance.set("此任务没有新增订阅。请查看条目明细，了解跳过或失败的原因。");
@@ -56,34 +58,48 @@ export function Opml(props: { onImported?: (jobIds: string[]) => Promise<boolean
         }
       }
     } catch (cause) {
-      if (ticket === generation && cause instanceof OpmlRequestError && cause.status === 401) props.onExpired();
-      else if (ticket === generation) error.set(cause instanceof Error ? cause.message : "导入任务读取失败");
+      if (lifetime.signal.aborted) return;
+      if (cause instanceof OpmlRequestError && cause.status === 401) props.onExpired();
+      else error.set(cause instanceof Error ? cause.message : "导入任务读取失败");
     } finally {
-      if (ticket === generation) {
+      if (!lifetime.signal.aborted) {
         busy.set(false);
         const job = current();
-        if (job?.status === "running" && !error()) timer = setTimeout(() => show(job.id), 1800);
+        if (!error()) {
+          if (jobs().some(row => row.status === "running" && row.id !== job?.id)) {
+            timer = setTimeout(() => history(true), 1800);
+          } else if (job?.status === "running") timer = setTimeout(() => show(job.id), 1800);
+        }
       }
     }
   }
 
   function show(id: string) {
     if (busy()) return;
-    retryId = id;
+    retry = () => show(id);
     if (current()?.id !== id) current.set(null);
-    void perform(() => opmlRequest("/jobs/" + encodeURIComponent(id)));
+    void perform(() => readJob(id));
   }
 
-  function history() {
+  function history(keepSelection = false) {
     return perform(async () => {
-      const recent = await opmlRequest<ImportSummary[]>("/jobs");
-      if (!alive) return null;
+      retry = () => history(keepSelection);
+      const recent = await opmlRequest<ImportSummary[]>("/jobs", { signal: lifetime.signal });
+      if (lifetime.signal.aborted) return null;
       jobs.set(recent);
-      if (!recent.length) return null;
-      try { return await opmlRequest<ImportJob>("/jobs/" + encodeURIComponent(recent[0].id)); }
+      const selected = keepSelection ? current() : null;
+      const summary = recent.find(row => row.id === selected?.id);
+      if (selected && selected.status !== "running" && (!summary || summary.status === selected.status)) {
+        await reconcileImports(recent, selected);
+        retry = () => show(selected.id);
+        return null;
+      }
+      const id = selected?.id ?? recent[0]?.id;
+      if (!id) return null;
+      try { return await readJob(id); }
       catch (cause) {
         // A failed detail read does not invalidate the completions already returned by history.
-        if (alive && !(cause instanceof OpmlRequestError && cause.status === 401)) await reconcileImports(recent);
+        if (!lifetime.signal.aborted && !(cause instanceof OpmlRequestError && cause.status === 401)) await reconcileImports(recent);
         throw cause;
       }
     }, true);
@@ -92,11 +108,11 @@ export function Opml(props: { onImported?: (jobIds: string[]) => Promise<boolean
   function preview() {
     return perform(async () => {
       const [picked] = await Picker.pickFiles({ filters: [{ name: "OPML", extensions: ["opml", "xml"] }], maxSize: 2 * 1024 * 1024 });
-      if (!alive || !picked) return null;
-      current.set(null); retryId = "";
+      if (lifetime.signal.aborted || !picked) return null;
+      current.set(null); retry = () => history();
       if (!picked.file) throw new Error("文件不能超过 2 MB");
       const xml = await readOpmlFile(picked.file);
-      if (!alive) return null;
+      if (lifetime.signal.aborted) return null;
       return opmlRequest("/preview?fileName=" + encodeURIComponent(picked.name), { method: "POST", headers: { "Content-Type": "application/xml" }, body: xml });
     });
   }
@@ -107,7 +123,7 @@ export function Opml(props: { onImported?: (jobIds: string[]) => Promise<boolean
     <Action primary label="选择 OPML 文件" onPress={preview} />
     <Link href={new URL("/api/opml", UrlScheme.url()!).href} accessibilityLabel="导出 OPML" style={{ minHeight: 44, justifyContent: "center" }}><Text style={{ color: foreground(), textDecorationLine: "underline" }}>导出 OPML</Text></Link>
     <If when={busy()}><Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>正在处理…</Text></If>
-    <If when={!!error()}><Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>{error()}</Text><Action label="重新读取任务" onPress={() => retryId ? show(retryId) : history()} /></If>
+    <If when={!!error()}><Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>{error()}</Text><Action label="重新读取任务" onPress={() => retry()} /></If>
     <Each of={jobs()}>{job => <Action label={job().fileName + " · " + labels[job().status]} onPress={() => show(job().id)} />}</Each>
     <If when={!!current()}>
       <Text style={{ color: foreground(), fontWeight: "bold" }}>{current()?.fileName} · {current() ? labels[current()!.status] : ""}</Text>

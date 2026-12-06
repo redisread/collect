@@ -55,17 +55,26 @@ regression('reopening OPML refreshes a catalogue whose import completed on the s
   const reply = (route, data) => route.fulfill({ json: { success: true, data } });
   await page.route(`${origin}/api/feeds`, route => { reads++; return reply(route, status === 'completed' ? [imported] : []); });
   await page.route(`${origin}/api/opml/jobs`, route => reply(route, [job()]));
-  await page.route(`${origin}/api/opml/jobs/j1`, route => reply(route, job()));
+  const releasePoll = Promise.withResolvers();
+  await page.route(`${origin}/api/opml/jobs/j1`, async route => {
+    if (status === 'running') await releasePoll.promise;
+    return reply(route, job());
+  });
   await page.route(`${origin}/api/opml/jobs/j1/confirm`, route => { status = 'running'; return reply(route, job()); });
 
   await page.goto(`${origin}/#manage=feeds`);
   await tab('OPML').click();
   await button('确认导入').click();
   await button('sources.opml · 导入中').waitFor();
-  await tab('订阅').click();
-  await checkbox.waitFor({ state: 'hidden' });
-  status = 'completed'; // The worker finishes while the polling view is unmounted.
+  const poll = await page.waitForRequest(`${origin}/api/opml/jobs/j1`);
+  const cancelled = page.waitForEvent('requestfailed', request => request === poll);
   const before = reads;
+  await tab('订阅').click();
+  status = 'completed'; // The worker finishes while the polling view is unmounted.
+  releasePoll.resolve();
+  await cancelled;
+  await checkbox.waitFor({ state: 'hidden' });
+  assert.equal(reads, before, 'unmount cancels the outstanding poll');
   await tab('OPML').click();
   await page.getByText(/此任务曾新增 1 个订阅/).waitFor();
   await tab('订阅').click();
@@ -127,6 +136,69 @@ regression('OPML reconciles older completed jobs together without replacing a ne
   assert.equal(reads, before + 2, 'one failed batch, one successful retry, no repeat on remount');
   assert.deepEqual(details, ['B', 'B', 'B'], 'keep the newest preview selected without reading older job details');
 });
+
+for (const selectedStatus of ['running', 'preview']) {
+  regression(`OPML observes older running imports while the selected job is ${selectedStatus}`, async t => {
+    const { page, button } = await library(t);
+    const tab = name => page.getByRole('tab', { name, exact: true });
+    const feed = { id: 'older-feed', title: '较早任务的订阅', feedUrl: 'https://example.test/rss', folderId: null };
+    let older = 'running', selected = selectedStatus, feedReads = 0, jobReads = 0;
+    let failHistory = false;
+    const summary = (id, status) => ({ id, fileName: `${id}.opml`, status });
+    const reply = (route, data) => route.fulfill({ json: { success: true, data } });
+    await page.route(`${origin}/api/feeds`, route => {
+      feedReads++;
+      return reply(route, older === 'completed' ? [feed] : []);
+    });
+    await page.route(`${origin}/api/opml/jobs`, route => {
+      jobReads++;
+      if (failHistory) return route.fulfill({ json: { success: false, error: '暂时无法读取历史' } });
+      const rows = [summary('newer', selected), summary('older', older)];
+      if (older === 'completed') rows.unshift(summary('another-preview', 'preview'));
+      return reply(route, rows);
+    });
+    await page.route(`${origin}/api/opml/jobs/*`, route => {
+      jobReads++;
+      const id = new URL(route.request().url()).pathname.split('/').at(-1);
+      const status = id === 'newer' ? selected : id === 'older' ? older : 'preview';
+      return reply(route, { ...summary(id, status), total: id === 'newer' ? 3 : 1, ready: Number(status === 'preview'),
+        imported: Number(status === 'completed'), skipped: 0, failed: 0, items: [] });
+    });
+
+    await page.goto(`${origin}/#manage=feeds`);
+    await tab('OPML').click();
+    const selectedDetail = page.getByText(/^共 3 项/);
+    await selectedDetail.waitFor();
+    await page.getByText('正在处理…').waitFor({ state: 'hidden' });
+    const before = feedReads;
+    older = 'completed';
+    if (selectedStatus === 'preview') {
+      failHistory = true;
+      await button('重新读取任务').waitFor();
+      failHistory = false;
+      await button('重新读取任务').click();
+    }
+    await button('older.opml · 已完成').waitFor();
+    await page.getByText('正在处理…').waitFor({ state: 'hidden' });
+    assert.equal(feedReads, before + 1, 'refresh the catalogue before leaving OPML');
+    assert.ok(await selectedDetail.isVisible(), 'a newer history entry does not replace the selection');
+    if (selectedStatus === 'preview') await button('确认导入').waitFor();
+    else {
+      selected = 'completed';
+      await page.getByText(/已新增 1 个订阅，订阅列表已刷新/).waitFor();
+      assert.equal(feedReads, before + 2, 'the later completion refreshes once');
+    }
+    const readsAtRest = jobReads;
+    await page.waitForTimeout(2100);
+    assert.equal(jobReads, readsAtRest, 'polling stops when all running jobs have finished');
+    await tab('订阅').click();
+    await page.getByRole('checkbox', { name: `选择 ${feed.title}`, exact: true }).waitFor();
+    await tab('OPML').click();
+    await button('确认导入').waitFor();
+    await page.getByText('正在处理…').waitFor({ state: 'hidden' });
+    assert.equal(feedReads, before + (selectedStatus === 'running' ? 2 : 1), 're-entry reuses successful catalogue refreshes');
+  });
+}
 
 function neverOpened(calls) {
   assert.deepEqual(calls.filter(call => !call.startsWith('GET ') || /^GET \/api\/articles\/(?!search$)/.test(call)), [],
