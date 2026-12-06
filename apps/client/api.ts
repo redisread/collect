@@ -6,6 +6,8 @@ import type { Route } from "./navigation";
 export interface Article {
   id: string;
   title: string;
+  readVersion?: number;
+  starVersion?: number;
   readingProgress?: number | null;
   isStarred: boolean;
   feedId: string;

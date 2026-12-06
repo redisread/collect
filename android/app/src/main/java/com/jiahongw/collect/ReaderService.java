@@ -110,6 +110,21 @@ final class ReaderService {
                 JSONObject page = fetchCached(library, "page", cacheKey, path, token, feedId, after, folderId);
                 return library.pageWithLocalEdits(page);
             }
+            if (action.equals("search")) {
+                String query = args.optString("query").trim();
+                if (query.isEmpty()) throw new Failure("请输入关键词");
+                int page = Math.max(1, args.optInt("page", 1));
+                String path = "/api/articles/search?q=" + Uri.encode(query)
+                        + "&page=" + page + "&pageSize=30&view=compact&includeVersions=true";
+                String feedId = args.optString("feedId");
+                if (!feedId.isEmpty()) path += "&feedId=" + Uri.encode(feedId);
+                else if (args.has("folderId")) path += "&folderId=" + Uri.encode(args.optString("folderId"));
+                try {
+                    return request("GET", path, token, null).getJSONObject("data");
+                } catch (IOException unavailable) {
+                    throw new Failure("联网搜索需要连接网络，恢复网络后重试");
+                }
+            }
             String id = args.getString("id");
             if (id.isEmpty() || id.equals(".") || id.equals("..")) throw new Failure("无效的文章");
             String path = "/api/native/articles/" + Uri.encode(id);

@@ -512,6 +512,7 @@ articlesRoute.get("/search", async (c) => {
     const query = c.req.query("q");
     const feedId = c.req.query("feedId");
     const folderId = c.req.query("folderId");
+    const hasFolderScope = c.req.query("folderId") !== undefined;
     const filter = c.req.query("filter");
     const page = parseInt(c.req.query("page") ?? "1", 10);
     const pageSize = Math.min(parseInt(c.req.query("pageSize") ?? "30", 10), 100);
@@ -522,11 +523,12 @@ articlesRoute.get("/search", async (c) => {
 
     const db = getDb(c.env.DB);
     const compact = c.req.query("view") === "compact";
+    const includeVersions = compact && c.req.query("includeVersions") === "true";
     const searchKeyword = query.trim();
 
     const scope = [eq(feeds.userId, userId)];
     if (feedId) scope.push(eq(feeds.id, feedId));
-    else if (folderId) scope.push(eq(feeds.folderId, folderId));
+    else if (hasFolderScope) scope.push(folderId === "" ? isNull(feeds.folderId) : eq(feeds.folderId, folderId!));
     const userFeeds = db.select({ id: feeds.id }).from(feeds).where(and(...scope));
     const conditions = [
       inArray(articles.feedId, userFeeds),
@@ -549,7 +551,9 @@ articlesRoute.get("/search", async (c) => {
     const orderBy = articleOrder(await readArticleOrder(db, userId));
 
     const candidates = compact
-      ? db.select({ ...compactArticleColumns, summary: articles.summary, content: articles.content })
+      ? db.select({ ...compactArticleColumns,
+          ...(includeVersions ? { readVersion: articles.readVersion, starVersion: articles.starVersion } : {}),
+          summary: articles.summary, content: articles.content })
       : db.select(legacyArticleColumns);
     const [articleList, countResult] = await Promise.all([
       candidates
@@ -563,7 +567,13 @@ articlesRoute.get("/search", async (c) => {
 
     const ranked = articleList.map(article => ({ article, matchScore: calculateMatchScore(article, query) }));
     ranked.sort((a, b) => b.matchScore - a.matchScore);
-    const results = compact ? ranked.map(({ article }) => compactArticle(article)) : ranked.map(({ article, matchScore }) => ({
+    const results = compact ? ranked.map(({ article }) => ({
+      ...compactArticle(article),
+      ...(includeVersions ? {
+        readVersion: (article as typeof article & { readVersion: number }).readVersion,
+        starVersion: (article as typeof article & { starVersion: number }).starVersion,
+      } : {}),
+    })) : ranked.map(({ article, matchScore }) => ({
       ...article,
       highlightedTitle: highlightText(article.title, query),
       highlightedSummary: article.summary ? highlightText(article.summary, query) : null,
