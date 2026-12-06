@@ -487,12 +487,13 @@ final class LibraryStore {
     guard session?.token == saved.token else { return }
     let generation = catalogGeneration
     let originalCounts = Dictionary(uniqueKeysWithValues: activeFeeds.compactMap { feed -> (String, Int)? in
-      guard feed.folderId == folderID, feed.metadataIncomplete == true, let count = feed.unreadCount else { return nil }
+      guard feed.metadataIncomplete == true, let count = feed.unreadCount else { return nil }
       return (feed.id, count)
     })
-    let response: ArticlePage = try await api.request(
+    let response: FolderReadReceipt = try await api.request(
       "/api/folders/\(folderID)/mark-all-read", method: "POST", token: saved.token)
     guard session?.token == saved.token else { return }
+    guard response.folderId == folderID else { throw APIError(status: 0, message: "文件夹响应无效") }
     let stableCatalog = generation == catalogGeneration
     let pendingReads = try pending(saved.account.id).filter { $0.field == ArticleField.isRead.rawValue }
     let pendingByID = Dictionary(uniqueKeysWithValues: pendingReads.map { ($0.articleID, $0) })
@@ -500,16 +501,22 @@ final class LibraryStore {
       // A delayed receipt may update surviving rows, but cannot resurrect a deletion.
       guard stableCatalog || records[article.id] != nil else { continue }
       try mergeArticle(article, owner: saved.account.id)
-      if let edit = pendingByID[article.id], article.isRead == true, article.readVersion - 1 == edit.version {
+      if let edit = pendingByID[article.id], response.changedArticleIds?.contains(article.id) == true,
+        article.isRead == true, article.readVersion > 0, article.readVersion - 1 == edit.version {
         // This bulk read advanced the version under an edit queued since the preflight flush.
         edit.version = article.readVersion
       }
     }
     if response.next == nil, let catalog = try catalog(saved.account.id) {
       var updated = feeds
-      for index in updated.indices where updated[index].folderId == folderID && updated[index].unsubscribedAt == nil {
-        if stableCatalog {
-          // The transaction returns every article in the folder, including coverage of empty feeds.
+      let returnedFeeds = Set(response.articles.map(\.feedId))
+      for index in updated.indices where updated[index].unsubscribedAt == nil {
+        let feed = updated[index]
+        let covered = response.coveredFeedIds?.contains(feed.id)
+        // With a legacy receipt, local membership or returned rows can invalidate an old count only.
+        guard covered ?? (feed.folderId == folderID || returnedFeeds.contains(feed.id)) else { continue }
+        if stableCatalog, covered == true {
+          // The transaction identified this active feed, even if it had no article rows.
           updated[index].unreadCount = 0
           updated[index].metadataIncomplete = catalog.syncCursor == nil ? false : nil
         } else if updated[index].metadataIncomplete == true, let oldCount = originalCounts[updated[index].id],

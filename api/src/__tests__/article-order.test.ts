@@ -4,6 +4,8 @@ import articles from "../routes/articles";
 import articlesV2 from "../routes/v2/articles";
 import settings from "../routes/settings";
 import folders from "../routes/folders";
+import feeds from "../routes/feeds";
+import native from "../routes/native";
 import { nativeSyncPage } from "../lib/native-sync";
 import { getDb } from "../db";
 import { createTestD1 } from "./helpers/d1";
@@ -11,7 +13,7 @@ import type { CloudflareEnv } from "../types";
 
 vi.mock("../middleware/auth", () => ({ authMiddleware: async (c: { set: (k: string, v: string) => void }, next: () => Promise<void>) => { c.set("userId", "owner"); await next(); } }));
 const app = new Hono<{ Bindings: CloudflareEnv }>().route("/articles", articles)
-  .route("/v2", articlesV2).route("/settings", settings).route("/folders", folders);
+  .route("/v2", articlesV2).route("/settings", settings).route("/folders", folders).route("/feeds", feeds).route("/native", native);
 let db: ReturnType<typeof createTestD1>;
 let env: CloudflareEnv;
 beforeEach(() => {
@@ -69,6 +71,33 @@ it('marks the complete folder atomically and preserves other folders and account
   expect((await request('/folders/foreign/mark-all-read',{},'POST')).status).toBe(404);
   expect((await request('/folders/folder/mark-all-read',{},'POST')).status).toBe(200);
 });
+it('attests active folder membership and only reads performed by this transaction', async () => {
+  db.sqlite.exec(`INSERT INTO feeds(id,user_id,title,url,feed_url,folder_id) VALUES
+    ('empty','owner','Empty','https://empty','https://empty/rss','folder'),
+    ('inactive','owner','Inactive','https://inactive','https://inactive/rss','folder');
+    UPDATE feeds SET unsubscribed_at='2026-12-01' WHERE id='inactive';`);
+  const move = (id: string, folderId: string | null) => request('/feeds/batch/move', { ids: [id], folderId }, 'POST');
+  expect((await move('outside', 'folder')).status).toBe(200);
+  expect((await move('outside', null)).status).toBe(200);
+  const edit = (id: string, value: boolean, version: number) => request(`/native/articles/${id}`, { field: 'isRead', value, version }, 'PATCH');
+  expect((await edit('a', true, 0)).status).toBe(200);
+  const mark = async () => {
+    const response = await request('/folders/folder/mark-all-read', {}, 'POST');
+    expect(response.status).toBe(200);
+    return (await response.json() as { data: { folderId: string; coveredFeedIds: string[]; changedArticleIds: string[];
+      articles: { id: string; isRead: boolean; readVersion: number }[] } }).data;
+  };
+  const receipt = await mark();
+  expect(receipt.folderId).toBe('folder');
+  expect(receipt.articles.map(row => row.id).sort()).toEqual(['a','b','c','d','e']);
+  expect(receipt.articles.every(row => row.isRead && row.readVersion === 1)).toBe(true);
+  expect(receipt.coveredFeedIds?.sort()).toEqual(['empty','f']);
+  expect(receipt.changedArticleIds?.sort()).toEqual(['b','c','d','e']);
+  expect((await mark()).changedArticleIds).toEqual([]);
+  expect((await edit('a', false, 0)).status).toBe(409);
+  expect((await edit('b', false, 1)).status).toBe(200);
+});
+
 it('lists articles for accounts and folders with more than 100 subscriptions', async () => {
   for (let index = 0; index < 119; index++) {
     db.sqlite.prepare("INSERT INTO feeds(id,user_id,title,url,feed_url,folder_id) VALUES (?,'owner','Many',?,?,'folder')").run(`feed-${index}`,`https://feed-${index}.test`,`https://feed-${index}.test/rss`);

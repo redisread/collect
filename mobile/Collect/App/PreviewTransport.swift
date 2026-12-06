@@ -60,13 +60,18 @@
         data = ["articleSortOrder": sortOrder]
       } else if path.hasPrefix("/api/folders/"), path.hasSuffix("/mark-all-read") {
         let folderID = request.url!.pathComponents.dropLast().last ?? ""
-        let ids = feeds.filter { $0["folderId"] as? String == folderID }.compactMap { $0["id"] as? String }
+        let ids = feeds.filter { $0["folderId"] as? String == folderID && $0["unsubscribedAt"] == nil }
+          .compactMap { $0["id"] as? String }
+        var changed: [String] = []
         for index in articles.indices where ids.contains(articles[index]["feedId"] as? String ?? "") {
+          guard articles[index]["isRead"] as? Bool != true, let id = articles[index]["id"] as? String else { continue }
           articles[index]["isRead"] = true
           articles[index]["readVersion"] = (articles[index]["readVersion"] as? Int ?? 0) + 1
+          changed.append(id)
         }
         sequence += 1
-        data = ["folderId": folderID, "articles": articles.filter { ids.contains($0["feedId"] as? String ?? "") }]
+        data = ["folderId": folderID, "coveredFeedIds": ids, "changedArticleIds": changed,
+          "articles": articles.filter { ids.contains($0["feedId"] as? String ?? "") }]
       } else if path == "/api/feeds/batch/move" || path == "/api/feeds/batch/unsubscribe" {
         let ids = fields?["ids"] as? [String] ?? []
         let unsubscribe = path.hasSuffix("unsubscribe")

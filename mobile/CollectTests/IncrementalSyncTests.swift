@@ -204,6 +204,10 @@ extension IncrementalSyncTests {
   }
 }
 
+enum FolderReadScenario: Sendable {
+  case bulkRead, alreadyRead, movedAway, legacy
+}
+
 private actor FolderReceiptTransport: HTTPTransport {
   let added: AddedFeedTransport
   let folderRequest = AsyncStream<Void>.makeStream()
@@ -212,7 +216,11 @@ private actor FolderReceiptTransport: HTTPTransport {
   var bodyAvailable = false
   func allowBody() { bodyAvailable = true }
 
-  init(failingPage: Int) {
+  let scenario: FolderReadScenario
+  private(set) var replayVersions: [Int] = []
+
+  init(failingPage: Int, scenario: FolderReadScenario = .bulkRead) {
+    self.scenario = scenario
     added = AddedFeedTransport(failingPage: failingPage)
     emptyFolder = failingPage == 1
   }
@@ -227,18 +235,26 @@ private actor FolderReceiptTransport: HTTPTransport {
     case "/api/folders/test-folder/mark-all-read":
       folderRequest.continuation.yield(())
       for await _ in folderResponse.stream { break }
-      let rows = (0..<(emptyFolder ? 0 : 7)).map { index in
+      let rows = (0..<((emptyFolder || scenario == .movedAway) ? 0 : 7)).map { index in
         ["id": "added-\(index+1)", "feedId": "added", "title": "Story", "url": "https://example.test/story",
          "isRead": true, "readVersion": 1, "starVersion": 0, "laterVersion": 0, "progressVersion": 0] as [String: Any]
       }
-      result = ["folderId": "test-folder", "articles": rows]
+      var receipt: [String: Any] = ["folderId": "test-folder", "articles": rows]
+      if scenario != .legacy {
+        receipt["coveredFeedIds"] = scenario == .movedAway ? ["folder-feed"] : ["folder-feed", "added"]
+        receipt["changedArticleIds"] = rows.compactMap { $0["id"] as? String }.filter { scenario != .alreadyRead || $0 != "added-1" }
+      }
+      result = receipt
     case "/api/native/sync" where url.query == "after=1":
       result = ["cursor": 2, "hasMore": false, "articles": [saved], "folders": [], "deleted": [], "feeds": []]
     case "/api/native/articles/added-1" where request.httpMethod == "PATCH":
       let fields = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
-      guard fields?["version"] as? Int == 1, fields?["value"] as? Bool == false else { throw URLError(.badServerResponse) }
+      guard let version = fields?["version"] as? Int, fields?["value"] as? Bool == false else { throw URLError(.badServerResponse) }
+      replayVersions.append(version)
+      let accepted = version == 1
       result = ["id": "added-1", "feedId": "added", "title": "Story", "url": "https://example.test/story",
-        "isRead": false, "readVersion": 2, "starVersion": 0, "laterVersion": 0, "progressVersion": 0]
+        "isRead": !accepted, "readVersion": accepted ? 2 : 1, "starVersion": 0, "laterVersion": 0, "progressVersion": 0]
+      if !accepted { return (try JSONSerialization.data(withJSONObject: ["success": false, "data": result]), 409) }
     case "/api/native/articles/saved":
       guard bodyAvailable else { throw URLError(.notConnectedToInternet) }
       result = saved.merging(["content": "<p>Saved for offline reading</p>"]) { _, new in new }
@@ -259,21 +275,23 @@ extension IncrementalSyncTests {
     try ModelContainer(for: Schema(versionedSchema: CollectSchema.self), configurations: ModelConfiguration(url: url))
   }
 
-  @MainActor private func addInterruptedFeed(_ transport: FolderReceiptTransport, container: ModelContainer? = nil) async throws -> LibraryStore {
+  @MainActor private func addInterruptedFeed(_ transport: FolderReceiptTransport, container: ModelContainer? = nil,
+    folderID: String? = "test-folder") async throws -> LibraryStore {
     let store = try makeStore(transport, container: container)
     await store.sync()
     _ = try await ReaderServices(store: store, owner: "owner").subscription([
-      "operation": "addFeed", "url": "https://example.test/rss", "folderId": "test-folder",
+      "operation": "addFeed", "url": "https://example.test/rss", "folderId": folderID as Any? ?? NSNull(),
     ])
     return store
   }
 
-  @Test(arguments: [1, 2]) @MainActor func folderReceiptResolvesIncompleteCount(failingPage: Int) async throws {
+  @Test(arguments: [1, 2], [false, true]) @MainActor func folderReceiptResolvesIncompleteCount(failingPage: Int, movedIntoFolderRemotely: Bool) async throws {
     let transport = FolderReceiptTransport(failingPage: failingPage)
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let url = directory.appendingPathComponent("library.store")
-    let store = try await addInterruptedFeed(transport, container: diskContainer(url))
+    let store = try await addInterruptedFeed(transport, container: diskContainer(url),
+      folderID: movedIntoFolderRemotely ? nil : "test-folder")
     #expect(store.subscriptionFeeds.first { $0.id == "added" }?.unreadCount == (failingPage == 1 ? nil : 7))
     let receipt = Task { try await store.markFolderRead("test-folder") }
     for await _ in transport.folderRequest.stream { break }
@@ -313,6 +331,40 @@ extension IncrementalSyncTests {
     #expect(try store.container.mainContext.fetchCount(FetchDescriptor<PendingChange>()) == 0)
     #expect(store.conflicts.isEmpty)
     #expect(store.subscriptionFeeds.first { $0.id == "added" }?.unreadCount == 1)
+  }
+
+  @Test(arguments: [FolderReadScenario.movedAway, .legacy]) @MainActor func unattestedFeedStillRepairs(scenario: FolderReadScenario) async throws {
+    let transport = FolderReceiptTransport(failingPage: 2, scenario: scenario)
+    let store = try await addInterruptedFeed(transport)
+    let receipt = Task { try await store.markFolderRead("test-folder") }
+    for await _ in transport.folderRequest.stream { break }
+    transport.folderResponse.continuation.yield(())
+    try await receipt.value
+    try store.reloadLocal()
+    let feed = try #require(store.feeds.first { $0.id == "added" })
+    #expect(feed.metadataIncomplete == true)
+    let visible = try #require(store.subscriptionFeeds.first { $0.id == "added" })
+    #expect(visible.unreadCount == (scenario == .movedAway ? 7 : nil))
+    await transport.added.allowCompletion()
+    await store.sync()
+    #expect(await transport.added.requestedPages() == [1, 2, 1, 2])
+    #expect(store.feeds.first { $0.id == "added" }?.metadataIncomplete != true)
+  }
+
+  @Test(arguments: [FolderReadScenario.alreadyRead, .legacy]) @MainActor func unprovenReadConflictsWithPendingUnread(scenario: FolderReadScenario) async throws {
+    let transport = FolderReceiptTransport(failingPage: 2, scenario: scenario)
+    let store = try await addInterruptedFeed(transport)
+    let receipt = Task { try await store.markFolderRead("test-folder") }
+    for await _ in transport.folderRequest.stream { break }
+    try store.saveChange("added-1", field: .isRead, value: 1)
+    try store.saveChange("added-1", field: .isRead, value: 0)
+    transport.folderResponse.continuation.yield(())
+    try await receipt.value
+    await store.uploadPending()
+    #expect(await transport.replayVersions == [0])
+    #expect(store.conflicts.count == 1)
+    #expect(store.articles.first { $0.id == "added-1" }?.isRead == true)
+    #expect(try store.container.mainContext.fetchCount(FetchDescriptor<PendingChange>()) == 0)
   }
 
   @Test(arguments: [false, true]) @MainActor func changedCatalogDuringFolderReceipt(moved: Bool) async throws {
