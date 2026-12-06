@@ -73,6 +73,7 @@ export function Subscriptions(props: { catalog?: SubscriptionCatalog; operations
   const url = signal("");
   const editing = signal("");
   const error = signal("");
+  const loadError = signal("");
   const busy = signal(false);
 
   let alive = true;
@@ -88,10 +89,27 @@ export function Subscriptions(props: { catalog?: SubscriptionCatalog; operations
       if (editing() && !entries.some(entry => entry.id === editing())) { editing.set(""); name.set(""); }
     });
   });
-  async function reload() {
-    if (props.catalog) return;
-    const [sources, groups] = await Promise.all([service.feeds(), service.folders()]);
-    if (alive) fetched.set({ feeds: sources, folders: groups });
+  async function reload(afterSave = false) {
+    try {
+      if (!props.catalog) {
+        const [sources, groups] = await Promise.all([service.feeds(), service.folders()]);
+        if (!alive) return false;
+        fetched.set({ feeds: sources, folders: groups });
+      }
+      loadError.set("");
+      return true;
+    } catch (cause) {
+      if (!alive) return false;
+      if (cause instanceof RequestError && cause.status === 401) props.onExpired();
+      else loadError.set(afterSave ? "操作已保存，重新加载订阅失败，请刷新" : cause instanceof Error ? cause.message : "订阅列表加载失败，请重试");
+      return false;
+    }
+  }
+  async function refreshCatalogue() {
+    if (!alive || busy()) return false;
+    busy.set(true);
+    try { return await reload(); }
+    finally { busy.set(false); }
   }
   async function run(action: () => Promise<unknown>, mutation = true, confirmation?: AlertDialogOptions) {
     if (busy()) return false;
@@ -104,12 +122,7 @@ export function Subscriptions(props: { catalog?: SubscriptionCatalog; operations
       await action();
       if (mutation) {
         editing.set(""); name.set("");
-        try { await reload(); }
-        catch (cause) {
-          if (cause instanceof RequestError && cause.status === 401) throw cause;
-          error.set("操作已保存，重新加载订阅失败，请刷新");
-          return false;
-        }
+        return await (imports ? imports.withSnapshot(() => reload(true)) : reload(true));
       }
       return true;
     } catch (cause) {
@@ -139,26 +152,11 @@ export function Subscriptions(props: { catalog?: SubscriptionCatalog; operations
     return run(action, true, { title, description, closeOnEscape: true,
       actions: [{ id: "cancel", label: cancel, role: "cancel" }, { id: "remove", label: remove, role: "destructive" }] });
   }
-  const initialLoad = run(reload, false);
-  const refreshedImports = new Set<string>();
-  async function refreshAfterImport(jobIds: string[]) {
-    // The catalogue outlives the OPML tab. One successful snapshot covers the whole observed batch.
+  const initialLoad = refreshCatalogue();
+  const imports = props.operations ? undefined : createOpmlController(props.onExpired, async () => {
     await initialLoad;
-    if (!alive) return false;
-    if (jobIds.every(id => refreshedImports.has(id))) return true;
-    if (busy()) return false;
-    busy.set(true);
-    try {
-      await reload();
-      if (!alive) return false;
-      for (const id of jobIds) refreshedImports.add(id);
-      return true;
-    } catch (cause) {
-      if (alive && cause instanceof RequestError && cause.status === 401) props.onExpired();
-      return false;
-    } finally { busy.set(false); }
-  }
-  const imports = props.operations ? undefined : createOpmlController(props.onExpired, refreshAfterImport);
+    return refreshCatalogue();
+  });
   return <View style={{ flex: 1, width: "100%", maxWidth: 760, alignSelf: "center", gap: 8 }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center" }}>
       <Text role="header" style={{ color: foreground(), fontSize: 24, fontWeight: "bold" }}>管理订阅</Text>
@@ -168,7 +166,8 @@ export function Subscriptions(props: { catalog?: SubscriptionCatalog; operations
       items={props.operations ? [{value:"feeds",title:"订阅"},{value:"folders",title:"文件夹"}] :
         [{value:"feeds",title:"订阅"},{value:"folders",title:"文件夹"},{value:"smart",title:"智能分组"},{value:"opml",title:"OPML"}]} />
     <If when={busy()}><Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>正在处理…</Text></If>
-    <If when={!!error() || !!imports?.refreshFailed()}><Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>{[error(), imports?.refreshFailed() ? "订阅列表尚未刷新，请重试。" : ""].filter(Boolean).join("\n")}</Text><Action label="刷新管理列表" onPress={() => { if (!imports?.retryRefresh()) void run(reload, false); }} /></If>
+    <If when={!!error()}><Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>{error()}</Text></If>
+    <If when={!!loadError() || !!imports?.refreshFailed()}><Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>{loadError() || "订阅列表尚未刷新，请重试。"}</Text><Action label="刷新管理列表" onPress={() => { if (!imports?.retryRefresh()) void refreshCatalogue(); }} /></If>
     <If when={props.tab !== "opml" && !!imports?.error()}><Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>{imports?.error()}</Text><Action label="重新读取导入任务" onPress={() => imports?.retry()} /></If>
     <Scroll style={{ flex: 1 }}><View style={{ gap: 16, paddingBottom: 16 }}>
       <If when={props.tab === "feeds"}>

@@ -9,9 +9,9 @@ const message = (cause: unknown) => cause instanceof Error ? cause.message : "�
 const expired = (cause: unknown) => cause instanceof OpmlRequestError && cause.status === 401;
 
 // One controller per mounted catalogue. The OPML tab owns its selection, not the import's lifetime.
-export function createOpmlController(onExpired: () => void, onImported?: (ids: string[]) => Promise<boolean>) {
+export function createOpmlController(onExpired: () => void, onImported?: () => Promise<boolean>) {
   const active = new Map<string, "confirming" | "verify" | "running">();
-  const pending = new Set<string>();
+  const pending = new Set<string>(), reconciled = new Set<string>();
   const failedReads = new Map<string, string>();
   const jobs = signal<ImportSummary[]>([]), current = signal<ImportJob | null>(null);
   const error = signal(""), guidance = signal(""), busy = signal(false);
@@ -28,30 +28,40 @@ export function createOpmlController(onExpired: () => void, onImported?: (ids: s
     if (row.status === "running") active.set(row.id, "running");
     else if (row.status === "completed" || (imported !== undefined && active.get(row.id) === "verify")) active.delete(row.id);
     if (onImported && row.status === "completed") {
-      if (imported === 0) pending.delete(row.id); // Only a detail has counts.
-      else pending.add(row.id);
+      // An empty detail needs no refresh; later summaries have no counts to tell us that.
+      if (imported === 0) { pending.delete(row.id); reconciled.add(row.id); }
+      else if (!reconciled.has(row.id)) pending.add(row.id);
     }
+  }
+
+  // A successful catalogue read covers the completions known when that read started.
+  async function withSnapshot(load: () => Promise<boolean>) {
+    const ids = [...pending];
+    const ok = await load();
+    if (ok && !lifetime.signal.aborted && ids.length) {
+      for (const id of ids) { pending.delete(id); reconciled.add(id); }
+      failedRefresh.set(new Set([...failedRefresh()].filter(id => pending.has(id))));
+      const selected = current();
+      if (selected && ids.includes(selected.id)) guidance.set(report(selected, false));
+    }
+    return ok;
   }
 
   async function reconcile() {
     if (!onImported) return;
     const ids = [...pending];
     if (!ids.length) { if (failedRefresh().size) failedRefresh.set(new Set()); return; }
-    if (ids.every(id => failedRefresh().has(id))) return false;
-    const refreshed = await onImported(ids);
-    if (lifetime.signal.aborted) return;
-    if (refreshed) for (const id of ids) pending.delete(id);
-    failedRefresh.set(new Set(refreshed ? [] : ids));
-    return refreshed;
+    if (ids.every(id => failedRefresh().has(id))) return;
+    if (!await withSnapshot(onImported) && !lifetime.signal.aborted) failedRefresh.set(new Set(ids.filter(id => pending.has(id))));
   }
 
-  function report(job: ImportJob, justCompleted: boolean, refreshed?: boolean) {
+  function report(job: ImportJob, justCompleted: boolean) {
     if (job.status !== "completed") return "";
     if (!job.imported) return "此任务没有新增订阅。请查看条目明细，了解跳过或失败的原因。";
     const result = `${justCompleted ? "已新增" : "此任务曾新增"} ${job.imported} 个订阅`;
-    if (refreshed === undefined) return result + "。请返回阅读器查看当前订阅，必要时刷新列表。";
-    return result + (!refreshed ? "，但订阅列表尚未刷新。请返回阅读器刷新后查看。"
-      : justCompleted ? "，订阅列表已刷新。可前往「订阅」查看。" : "。可前往「订阅」查看当前列表。");
+    if (failedRefresh().has(job.id)) return result + "，但订阅列表尚未刷新。请返回阅读器刷新后查看。";
+    if (!reconciled.has(job.id)) return result + "。请返回阅读器查看当前订阅，必要时刷新列表。";
+    return result + (justCompleted ? "，订阅列表已刷新。可前往「订阅」查看。" : "。可前往「订阅」查看当前列表。");
   }
 
   function schedule() {
@@ -81,10 +91,10 @@ export function createOpmlController(onExpired: () => void, onImported?: (ids: s
       }
       const selected = current();
       const refreshingSelected = selected && pending.has(selected.id);
-      const refreshed = await reconcile();
+      await reconcile();
       if (signal.aborted) return;
-      if (job) guidance.set(report(job, previous?.id === job.id && previous.status !== "completed", refreshed));
-      else if (selected && refreshingSelected && refreshed !== undefined) guidance.set(report(selected, false, refreshed));
+      if (job) guidance.set(report(job, previous?.id === job.id && previous.status !== "completed"));
+      else if (selected && refreshingSelected) guidance.set(report(selected, false));
     } catch (cause) {
       if (lifetime.signal.aborted) return;
       if (expired(cause) && !signal.aborted) { stop(); onExpired(); }
@@ -218,7 +228,7 @@ export function createOpmlController(onExpired: () => void, onImported?: (ids: s
     if (!busy()) { failedRefresh.set(new Set()); void perform(async () => null); }
     return true;
   }
-  return { jobs, current, busy, error, guidance, show, retry, refreshFailed: () => failedRefresh().size > 0, retryRefresh, preview, confirm, setVisible };
+  return { jobs, current, busy, error, guidance, show, retry, refreshFailed: () => failedRefresh().size > 0, retryRefresh, preview, confirm, setVisible, withSnapshot };
 }
 
 export function Opml(props: { controller?: ReturnType<typeof createOpmlController>; onExpired: () => void }) {
