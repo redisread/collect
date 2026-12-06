@@ -220,7 +220,10 @@ smartFoldersRoute.get("/:id/articles", async (c) => {
       data: {
         articles: compact ? paginatedArticles.map(article => {
           const row = compactArticle(article);
-          if (includeVersions) Object.assign(row, { readVersion: article.readVersion, starVersion: article.starVersion });
+          if (includeVersions) Object.assign(row, {
+            readVersion: (article as typeof article & { readVersion: number }).readVersion,
+            starVersion: (article as typeof article & { starVersion: number }).starVersion,
+          });
           return row;
         }) : paginatedArticles,
         total,
