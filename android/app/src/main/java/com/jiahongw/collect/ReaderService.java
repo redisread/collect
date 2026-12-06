@@ -72,9 +72,16 @@ final class ReaderService {
                 }
                 JSONArray progress = new JSONArray();
                 for (String id : library.pendingProgress()) {
+                    OfflineLibrary.Progress intent = library.progress(id);
+                    if (intent == null) continue;
                     try {
-                        JSONObject row = sendProgress(library, id, token);
+                        JSONObject row = sendProgress(library, id, token, intent);
                         if (row != null) progress.put(row);
+                    } catch (Failure missing) {
+                        if (missing.status != 404) throw missing;
+                        // A deleted article cannot accept progress. Retire only the
+                        // revision we attempted, then keep syncing later articles.
+                        library.reconcileProgress(id, intent.revision, null);
                     } catch (IOException unavailable) { break; }
                 }
                 return new JSONObject().put("rows", updates).put("progress", progress)
@@ -247,7 +254,10 @@ final class ReaderService {
     }
 
     private JSONObject sendProgress(OfflineLibrary library, String id, String token) throws Exception {
-        OfflineLibrary.Progress intent = library.progress(id);
+        return sendProgress(library, id, token, library.progress(id));
+    }
+
+    private JSONObject sendProgress(OfflineLibrary library, String id, String token, OfflineLibrary.Progress intent) throws Exception {
         if (intent == null) return null;
         JSONObject row = request("PUT", "/api/articles/" + Uri.encode(id) + "/progress?view=progress", token,
                 new JSONObject().put("progress", intent.value)).getJSONObject("data");

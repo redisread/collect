@@ -190,7 +190,7 @@ function App() {
           queued = undefined;
           const row = await call<Row>("progress", {id: article.id, value: nextValue});
           percent.set(row.readingProgress ?? nextValue);
-          props.onProgress({...article, ...row});
+          props.onProgress(row);
           progressPending.set(!!row.progressPending);
         }
       } catch (error) {

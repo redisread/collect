@@ -119,6 +119,15 @@ final class OfflineLibrary implements AutoCloseable {
                 }
                 JSONObject body = read("article", id);
                 if (body != null) { body.put("readingProgress", row.optInt("readingProgress")); save("article", id, body); }
+            } else {
+                for (String cursor : ids("SELECT id FROM documents WHERE kind='page'")) {
+                    JSONObject page = read("page", cursor); JSONArray articles = page.getJSONArray("articles");
+                    for (int i = articles.length() - 1; i >= 0; i--) {
+                        if (articles.getJSONObject(i).getString("id").equals(id)) articles.remove(i);
+                    }
+                    save("page", cursor, page);
+                }
+                db.delete("documents", "kind=? AND id=?", new String[]{"article", id});
             }
             db.delete("reading_progress", "id=? AND revision=?", new String[]{id, Long.toString(revision)});
             db.setTransactionSuccessful();
