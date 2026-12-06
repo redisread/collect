@@ -236,7 +236,7 @@ function App() {
       </View>
       <If when={directoryOpen()}>
         <Scroll style={{maxHeight: 240}}>
-          <Action primary={!selectedFeedId()} label="全部文章" onPress={showAllArticles}/>
+          <Action primary={!selectedFeedId() && selectedFolderId() === null} label="全部文章" onPress={showAllArticles}/>
           <Each of={directorySections()} key={folder => (folder.id || "uncategorized") + (folder.collapsed ? ":collapsed" : ":expanded")}>{folder => {
             const folderId = folder().id;
             const collapsed = folder().collapsed;
@@ -244,8 +244,8 @@ function App() {
               <View style={{flexDirection: "row", gap: 4, alignItems: "center"}}>
                 <View style={{flex: 1}}><Action label={(collapsed ? "展开 " : "折叠 ") + (folder().name || "未分类")}
                   expanded={!collapsed} onPress={() => toggleFolder(folderId)}/></View>
-                <If when={!!folderId}><Action primary={selectedFolderId() === folderId} label="查看"
-                  onPress={() => selectFolder(folderId)}/></If>
+                <Action primary={selectedFolderId() === folderId} label="查看"
+                  onPress={() => selectFolder(folderId)}/>
               </View>
               <If when={!collapsed}>
                 <Each of={folder().feeds} key={feed => feed.id}>{feed =>
@@ -257,7 +257,7 @@ function App() {
           }}</Each>
         </Scroll>
       </If>
-      <Text style={{color: foreground()}}>{selectedFolderId() !== null ? folders().find(folder => folder.id === selectedFolderId())?.name ?? "文件夹文章" : selectedFeedId() ? feeds().find(feed => feed.id === selectedFeedId())?.title ?? "订阅文章" : "全部文章"}</Text>
+      <Text style={{color: foreground()}}>{selectedFolderId() !== null ? folders().find(folder => folder.id === selectedFolderId())?.name || "未分类" : selectedFeedId() ? feeds().find(feed => feed.id === selectedFeedId())?.title ?? "订阅文章" : "全部文章"}</Text>
       <Scroll style={{flex: 1}}>
         <Each of={rows()} key={a => a.id}>{a =>
           <ArticleRow article={a()} onRef={() => {}} onOpen={() => void run(async () => current.set(await call<Row>("article", {id: a().id})))}
