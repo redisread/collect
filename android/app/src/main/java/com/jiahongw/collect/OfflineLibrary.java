@@ -120,18 +120,26 @@ final class OfflineLibrary implements AutoCloseable {
                 JSONObject body = read("article", id);
                 if (body != null) { body.put("readingProgress", row.optInt("readingProgress")); save("article", id, body); }
             } else {
-                for (String cursor : ids("SELECT id FROM documents WHERE kind='page'")) {
-                    JSONObject page = read("page", cursor); JSONArray articles = page.getJSONArray("articles");
-                    for (int i = articles.length() - 1; i >= 0; i--) {
-                        if (articles.getJSONObject(i).getString("id").equals(id)) articles.remove(i);
-                    }
-                    save("page", cursor, page);
-                }
-                db.delete("documents", "kind=? AND id=?", new String[]{"article", id});
+                removeCachedArticle(id);
             }
             db.delete("reading_progress", "id=? AND revision=?", new String[]{id, Long.toString(revision)});
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
+    }
+
+    private void removeCachedArticle(String id) throws JSONException {
+        for (String cursor : ids("SELECT id FROM documents WHERE kind='page'")) {
+            JSONObject page = read("page", cursor); JSONArray articles = page.getJSONArray("articles");
+            boolean removed = false;
+            for (int i = articles.length() - 1; i >= 0; i--) {
+                if (articles.getJSONObject(i).getString("id").equals(id)) {
+                    articles.remove(i);
+                    removed = true;
+                }
+            }
+            if (removed) save("page", cursor, page);
+        }
+        db.delete("documents", "kind=? AND id=?", new String[]{"article", id});
     }
 
     // Online cursors may point at evicted pages. Rebuild a keyset over the rows
@@ -189,22 +197,23 @@ final class OfflineLibrary implements AutoCloseable {
     void reconcile(String id, JSONObject row, boolean finishFavorite) throws JSONException {
         db.beginTransaction();
         try {
-            for (String cursor : ids("SELECT id FROM documents WHERE kind='page'")) {
-                JSONObject page = read("page", cursor);
-                JSONArray articles = page.getJSONArray("articles");
-                for (int i = 0; i < articles.length(); i++) {
-                    if (articles.getJSONObject(i).getString("id").equals(id)) {
-                        if (row == null) articles.remove(i);
-                        else articles.put(i, row);
-                        save("page", cursor, page);
-                        break;
+            if (row == null) {
+                removeCachedArticle(id);
+            } else {
+                for (String cursor : ids("SELECT id FROM documents WHERE kind='page'")) {
+                    JSONObject page = read("page", cursor);
+                    JSONArray articles = page.getJSONArray("articles");
+                    for (int i = 0; i < articles.length(); i++) {
+                        if (articles.getJSONObject(i).getString("id").equals(id)) {
+                            articles.put(i, row);
+                            save("page", cursor, page);
+                            break;
+                        }
                     }
                 }
             }
             JSONObject body = read("article", id);
-            if (row == null) {
-                db.delete("documents", "kind=? AND id=?", new String[]{"article", id});
-            } else if (body != null) {
+            if (row != null && body != null) {
                 for (java.util.Iterator<String> keys = row.keys(); keys.hasNext();) {
                     String key = keys.next();
                     body.put(key, row.get(key));
