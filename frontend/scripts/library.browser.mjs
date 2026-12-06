@@ -44,6 +44,38 @@ async function library(t, width = 1557) {
   return { page, button, calls };
 }
 
+regression('reopening OPML refreshes a catalogue whose import completed on the subscriptions tab', async t => {
+  const { page, button } = await library(t);
+  const tab = name => page.getByRole('tab', { name, exact: true });
+  const imported = { id: 'new-feed', title: '导入的新订阅', feedUrl: 'https://example.test/feed', folderId: null };
+  const checkbox = page.getByRole('checkbox', { name: `选择 ${imported.title}`, exact: true });
+  let status = 'preview', reads = 0;
+  const job = () => ({ id: 'j1', fileName: 'sources.opml', status, total: 1, ready: status === 'preview' ? 1 : 0,
+    imported: status === 'completed' ? 1 : 0, skipped: 0, failed: 0, items: [] });
+  const reply = (route, data) => route.fulfill({ json: { success: true, data } });
+  await page.route(`${origin}/api/feeds`, route => { reads++; return reply(route, status === 'completed' ? [imported] : []); });
+  await page.route(`${origin}/api/opml/jobs`, route => reply(route, [job()]));
+  await page.route(`${origin}/api/opml/jobs/j1`, route => reply(route, job()));
+  await page.route(`${origin}/api/opml/jobs/j1/confirm`, route => { status = 'running'; return reply(route, job()); });
+
+  await page.goto(`${origin}/#manage=feeds`);
+  await tab('OPML').click();
+  await button('确认导入').click();
+  await button('sources.opml · 导入中').waitFor();
+  await tab('订阅').click();
+  await checkbox.waitFor({ state: 'hidden' });
+  status = 'completed'; // The worker finishes while the polling view is unmounted.
+  const before = reads;
+  await tab('OPML').click();
+  await page.getByText(/此任务曾新增 1 个订阅/).waitFor();
+  await tab('订阅').click();
+  await checkbox.waitFor();
+  assert.equal(reads, before + 1, 'refresh the still-mounted catalogue after observing completion');
+  await tab('OPML').click();
+  await page.getByText(/此任务曾新增 1 个订阅/).waitFor();
+  assert.equal(reads, before + 1, 'revisiting an already reconciled job does not refresh again');
+});
+
 function neverOpened(calls) {
   assert.deepEqual(calls.filter(call => !call.startsWith('GET ') || /^GET \/api\/articles\/(?!search$)/.test(call)), [],
     'Browsing the index must not fetch a detail (which marks it read) or write article state');
@@ -301,7 +333,7 @@ for (const width of [320, 390]) {
   });
 }
 
-for (const surface of ['list', 'subscriptions', 'reader']) {
+for (const surface of ['list', 'subscriptions', 'reader', 'overflow']) {
   regression(`phone settings restores ${surface} opener focus on browser and in-app Back`, async t => {
     const { page, button } = await library(t, 320);
     await page.route(`${origin}/api/profile`, route => route.fulfill({ json: { success: true, data: { id: 'reader', name: 'Reader', email: 'reader@example.test' } } }));
@@ -314,12 +346,15 @@ for (const surface of ['list', 'subscriptions', 'reader']) {
       await page.getByRole('tab', { name: '阅读设置' }).waitFor();
       await button('返回阅读器').press('Enter');
     } else if (surface === 'subscriptions') await button('选择订阅').tap();
-    const content = surface === 'reader' ? page.getByLabel(body, { exact: true }).first() : button(surface === 'list' ? title : cityFeed);
+    const content = surface === 'reader' ? page.getByLabel(body, { exact: true }).first() : button(surface === 'subscriptions' ? cityFeed : title);
     await content.waitFor();
     assert.ok(!await hasFocus(), 'Initial navigation must not focus Settings');
     const from = new URLSearchParams(new URL(page.url()).hash.slice(1)).toString();
     for (const back of ['browser', 'in-app']) {
-      await opener.press('Enter');
+      if (surface === 'overflow') {
+        await button('更多选项').press('Enter');
+        await button('个人设置').tap();
+      } else await opener.press('Enter');
       await page.getByRole('tab', { name: '阅读设置' }).waitFor();
       if (back === 'browser') await page.goBack();
       else await button('返回阅读器').press('Enter');
@@ -455,6 +490,66 @@ regression('without an article body, cached targets skip extraction and fresh ta
     assert.deepEqual(translations, expected.map(lang => [lang, full]));
   }
 });
+
+for (const refreshed of [false, true]) {
+  regression(`summary translation with ${refreshed ? 'full' : 'bodyless'} refreshed detail keeps its source on Settings return`, async t => {
+    const { page, button } = await library(t, 390);
+    const summary = 'Short abstract', full = '<p>Complete publisher text</p>';
+    const writes = [];
+    let language = 'en', detailBody = '', extracts = 0, providers = 0;
+    const reply = (route, data) => route.fulfill({ json: { success: true, data } });
+    await page.route(`${origin}/api/profile`, r => reply(r, { id: 'reader-a' }));
+    await page.route(`${origin}/api/settings`, r => reply(r, { translationTargetLanguage: language, articleRetentionDays: 30, articleSortOrder: 'desc' }));
+    await page.route(`${origin}/api/articles/a1`, r => reply(r, { ...articles[0], userId: 'reader-a', isRead: true, summary, content: detailBody }));
+    await page.route(`${origin}/api/articles/a1/extract`, r => reply(r, { content: ++extracts === 1 ? '' : full }));
+    await page.route(`${origin}/api/ai-profiles`, r => { providers++; return reply(r, { profiles: [] }); });
+    await page.route(`${origin}/api/translate`, r => {
+      const { targetLang, content } = r.request().postDataJSON();
+      writes.push([targetLang, content]);
+      const tag = `${targetLang} ${content === full ? 'full' : 'summary'}`;
+      return reply(r, { targetLang, bilingualHtml: `<p>Both ${tag}</p>`, translatedHtml: `<p>Only ${tag}</p>` });
+    });
+    const waitText = label => page.getByLabel(label, { exact: true }).first().waitFor();
+    async function roundTrip(target, nextBody) {
+      await button('设置').tap();
+      await page.getByRole('tab', { name: '阅读设置' }).waitFor();
+      language = target;
+      detailBody = nextBody;
+      await page.goBack();
+    }
+    await button(title).tap();
+    await waitText(summary);
+    await button('工具').tap();
+    await button('双语阅读').tap();
+    await button('仅翻译摘要').tap();
+    await button('只看译文').tap();
+    await button('收起工具').tap();
+    await waitText('Only en summary');
+    await roundTrip(refreshed ? 'en' : 'fr', refreshed ? full : '');
+    await waitText(refreshed ? 'Complete publisher text' : 'Only en summary');
+    assert.deepEqual(writes, [['en', `<p>${summary}</p>`]]);
+    assert.equal(providers, 1);
+    assert.equal(extracts, 1);
+    if (!refreshed) {
+      await page.keyboard.press('t');
+      await waitText(summary);
+      await page.keyboard.press('t');
+      await waitText('Both fr full');
+      await roundTrip('en', '');
+      await waitText('Both fr full');
+      await page.keyboard.press('t');
+      await waitText(summary);
+    }
+    await page.keyboard.press('t');
+    await waitText('Both en full');
+    const expected = [['en', `<p>${summary}</p>`]];
+    if (!refreshed) expected.push(['fr', full]);
+    expected.push(['en', full]);
+    assert.deepEqual(writes, expected);
+    assert.equal(providers, expected.length);
+    assert.equal(extracts, refreshed ? 1 : 3);
+  });
+}
 
 regression('ten pages on a phone do not keep every loaded article mounted', async t => {
   const { page, button } = await library(t, 390);

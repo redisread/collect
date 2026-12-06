@@ -44,7 +44,7 @@ export async function translateArticle(
   source: string | (() => Promise<string>),
   alive: () => boolean,
   progress: (done: number, total: number) => void,
-  onDefaultFailure: (account: string, language: string) => void,
+  onDefaultFailure: (account: string, language: string, content: string) => void,
   cache?: { owner: string; outputs: ReadonlyMap<string, Output> },
 ) {
   const account = (await api.profile()).id;
@@ -63,7 +63,7 @@ export async function translateArticle(
       return await data<Output>("translate", "POST", { articleId, content, targetLang }, false, account);
     } catch (error) {
       if (error instanceof RequestError && error.status === 502 && alive())
-        onDefaultFailure(account, targetLang);
+        onDefaultFailure(account, targetLang, content);
       throw error;
     }
   }

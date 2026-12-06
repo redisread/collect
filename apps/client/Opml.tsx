@@ -6,7 +6,7 @@ import { Action } from "./Action";
 
 const labels = { preview: "待确认", running: "导入中", completed: "已完成", ready: "可新增", pending: "待处理", processing: "抓取中", imported: "已新增", skipped: "跳过", failed: "失败" };
 
-export function Opml(props: { onImported?: () => Promise<boolean>; onExpired: () => void }) {
+export function Opml(props: { onImported?: (jobId: string) => Promise<boolean>; onExpired: () => void }) {
   const jobs = signal<ImportSummary[]>([]);
   const current = signal<ImportJob | null>(null);
   const error = signal("");
@@ -34,14 +34,17 @@ export function Opml(props: { onImported?: () => Promise<boolean>; onExpired: ()
       if (job.status === "completed") {
         if (!job.imported) {
           guidance.set("此任务没有新增订阅。请查看条目明细，了解跳过或失败的原因。");
-        } else if (justCompleted && props.onImported) {
-          const refreshed = await props.onImported();
-          if (ticket === generation) guidance.set(refreshed
-            ? `已新增 ${job.imported} 个订阅，订阅列表已刷新。可前往「订阅」查看。`
-            : `已新增 ${job.imported} 个订阅，但订阅列表尚未刷新。请返回阅读器刷新后查看。`);
         } else {
-          const result = justCompleted ? `已新增 ${job.imported} 个订阅。` : `此任务曾新增 ${job.imported} 个订阅。`;
-          guidance.set(result + (props.onImported ? "可前往「订阅」查看当前列表。" : "请返回阅读器查看当前订阅，必要时刷新列表。"));
+          const result = `${justCompleted ? "已新增" : "此任务曾新增"} ${job.imported} 个订阅`;
+          if (!props.onImported) {
+            guidance.set(result + "。请返回阅读器查看当前订阅，必要时刷新列表。");
+          } else {
+            const refreshed = await props.onImported(job.id);
+            if (ticket !== generation) return;
+            const next = !refreshed ? "，但订阅列表尚未刷新。请返回阅读器刷新后查看。"
+              : justCompleted ? "，订阅列表已刷新。可前往「订阅」查看。" : "。可前往「订阅」查看当前列表。";
+            guidance.set(result + next);
+          }
         }
       }
     } catch (cause) {

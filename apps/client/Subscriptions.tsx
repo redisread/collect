@@ -127,7 +127,17 @@ export function Subscriptions(props: { operations?: SubscriptionOperations; onBr
     return run(action, true, { title, description, closeOnEscape: true,
       actions: [{ id: "cancel", label: cancel, role: "cancel" }, { id: "remove", label: remove, role: "destructive" }] });
   }
-  void run(reload, false);
+  const initialLoad = run(reload, false);
+  const refreshedImports = new Set<string>();
+  async function refreshAfterImport(jobId: string) {
+    // The catalogue outlives the OPML tab. Only a successful refresh accounts for this job.
+    await initialLoad;
+    if (!alive) return false;
+    if (refreshedImports.has(jobId)) return true;
+    const refreshed = await run(reload, false);
+    if (refreshed) refreshedImports.add(jobId);
+    return refreshed;
+  }
   return <View style={{ flex: 1, width: "100%", maxWidth: 760, alignSelf: "center", gap: 8 }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center" }}>
       <Text role="header" style={{ color: foreground(), fontSize: 24, fontWeight: "bold" }}>管理订阅</Text>
@@ -231,7 +241,7 @@ export function Subscriptions(props: { operations?: SubscriptionOperations; onBr
         </View>}</Each>
       </If>
       <If when={props.tab === "smart"}><SmartGroups feeds={feeds()} onExpired={props.onExpired} /></If>
-      <If when={props.tab === "opml"}><Opml onExpired={props.onExpired} onImported={() => run(reload, false)} /></If>
+      <If when={props.tab === "opml"}><Opml onExpired={props.onExpired} onImported={refreshAfterImport} /></If>
     </View></Scroll>
   </View>;
 }

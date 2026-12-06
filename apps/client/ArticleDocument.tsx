@@ -8,7 +8,13 @@ import { api, data, type Annotation, type Article, type TextAnchor } from "./api
 import { anchorOf, escapedHtml, selectionResolver, markedDocument } from "./marks";
 
 type ReadingMode = "original" | "both" | "translated";
-export type TranslationView = { outputs: ReadonlyMap<string, Output>; language: string; mode: ReadingMode };
+type TranslationSource = "full" | "summary";
+type ActiveTranslation = { source: TranslationSource; output: Output };
+export type TranslationView = {
+  outputs: Record<TranslationSource, ReadonlyMap<string, Output>>;
+  active: ActiveTranslation | null;
+  mode: ReadingMode;
+};
 
 // Web article detail includes the authenticated article owner; native/offline models need not.
 export function documentOwner(article: Article) {
@@ -32,24 +38,23 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
   const pausing = signal(false);
   const translating = signal(false);
   const restored = props.restoredView;
-  const outputs = new Map(restored?.outputs);
+  const outputs = { full: new Map(restored?.outputs.full), summary: new Map(restored?.outputs.summary) };
   const owner = documentOwner(props.article);
-  const translation = signal<Output | null>(restored ? outputs.get(restored.language) ?? null : null);
-  const view = signal<ReadingMode>(translation() && restored ? restored.mode : "original");
-  function useOutput(output: Output) {
-    outputs.set(output.targetLang, output);
-    translation.set(output);
+  const hasBody = props.article.content || props.article.contentText;
+  const active = signal<ActiveTranslation | null>(restored?.active?.source === "summary" && hasBody ? null : restored?.active ?? null);
+  const translation = () => active()?.output;
+  const view = signal<ReadingMode>(active() && restored ? restored.mode : "original");
+  function useOutput(output: Output, source: TranslationSource) {
+    outputs[source].set(output.targetLang, output);
+    active.set({ output, source });
   }
-  props.registerView?.(() => {
-    const current = translation();
-    return current ? { outputs, language: current.targetLang, mode: view() } : undefined;
-  });
+  props.registerView?.(() => outputs.full.size || outputs.summary.size ? { outputs, active: active(), mode: view() } : undefined);
   effect(() => {
     const cached = props.initialTranslation;
-    if (cached) useOutput(cached);
+    if (cached) useOutput(cached, "full");
   });
   const extracted = signal("");
-  const fallback = signal<{account: string; language: string} | null>(null);
+  const fallback = signal<{account: string; language: string; source: TranslationSource; content: string} | null>(null);
   const summaryAllowed = signal(false);
   let controller: AbortController | undefined;
   const message = signal("");
@@ -122,8 +127,11 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
     const request = new AbortController();
     controller = request;
     const current = () => alive && !request.signal.aborted;
+    const retry = browser ? fallback() : null;
+    const source: TranslationSource = retry?.source ?? (summary ? "summary" : "full");
     async function sourceHtml() {
-      if (!props.article.content && !props.article.contentText && !extracted() && !summary) {
+      if (source === "summary") return escapedHtml(props.article.summary ?? "");
+      if (!props.article.content && !props.article.contentText && !extracted()) {
         try {
           const item = await api.extract(articleId);
           if (!current()) return "";
@@ -138,21 +146,20 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
     }
     try {
       let result: Output | null;
-      const retry = fallback();
       if (props.services) { result = await props.services.translate(articleId); }
-      else if (browser && retry && props.browserTranslate) {
-        const value = await props.browserTranslate(html(), retry.language, request.signal);
+      else if (retry && props.browserTranslate) {
+        const value = await props.browserTranslate(retry.content, retry.language, request.signal);
         if (!current()) return;
         result = value;
         await data("translations/history","POST",{articleId,targetLang:retry.language,sourceLang:value.detectedLang},false,retry.account);
       } else {
         fallback.set(null);
         result = await translateArticle(articleId, sourceHtml, current, (done,total) => progress.set(done + "/" + total),
-          (account,language) => fallback.set({account,language}), owner ? { owner, outputs } : undefined);
+          (account, language, content) => fallback.set({ account, language, content, source }), owner ? { owner, outputs: outputs[source] } : undefined);
       }
       if (!current() || !result) return;
       if (!result.bilingualHtml) throw new Error("没有可显示的译文");
-      useOutput(result);
+      useOutput(result, source);
       fallback.set(null); summaryAllowed.set(false);
       if (!selection() && !compose()) view.set("both");
     } catch (error) { if (current()) message.set(error instanceof Error ? error.message : "翻译失败，请重试"); }
