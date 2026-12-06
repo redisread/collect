@@ -1,11 +1,12 @@
 import { AccountForm } from "./AccountForm";
-import { cleanup, colorScheme, mount, signal, windowSize, UrlScheme, Text, View } from "nsh";
+import { cleanup, mount, signal, windowSize, UrlScheme, Text, View } from "nsh";
 import { api, RequestError } from "./api";
 import { readRoute, writeRoute, type ManageTab } from "./navigation";
 import { Subscriptions } from "./Subscriptions";
 import { Settings } from "./Settings";
-import { foreground, restoreAppearance } from "./appearance";
+import { foreground, muted, paper, restoreAppearance } from "./appearance";
 import { Library } from "./Library";
+import { PwaControls } from "./PwaControls";
 import { Action } from "./Action";
 
 function App() {
@@ -62,9 +63,9 @@ function App() {
 
   void restoreAppearance();
   restore();
-  return <View style={{ flex: 1, padding: screen() === "library" ? 0 : windowSize().width < 450 ? 12 : 24, gap: screen() === "library" ? 0 : 10, backgroundColor: colorScheme() === "dark" ? "#161718" : "#f6f6f8" }}>
-    <If when={screen() !== "library"}><Text style={{ fontSize: 26, fontWeight: "bold", color: colorScheme() === "dark" ? "#f4f5f6" : "#22252a" }}>Collect</Text></If>
-    <If when={busy()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">正在加载…</Text></If>
+  return <View style={{ flex: 1, padding: screen() === "library" ? 0 : windowSize().width < 450 ? 12 : 24, gap: screen() === "library" ? 0 : 10, backgroundColor: paper() }}>
+    <If when={screen() === "login" || screen() === "session"}><Text style={{ fontSize: 26, fontWeight: 600, color: foreground() }}>Collect</Text></If>
+    <If when={busy()}><Text style={{ color: muted() }} accessibilityLiveRegion="polite">正在加载…</Text></If>
     <If when={!!error()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">{error()}</Text></If>
     <If when={screen() === "session" && !busy()}><Action label="重新连接" onPress={restore} /></If>
     <If when={screen() === "login"}>
@@ -78,6 +79,7 @@ function App() {
     <If when={screen() === "manage" && manageTab() === "history"}><Settings historyOnly onBack={() => manage(undefined, true)} onExpired={expired} /></If>
     <If when={screen() === "manage" && manageTab() === "settings"}><Settings onBack={() => manage(undefined, true)} onExpired={expired} /></If>
     <If when={screen() === "manage" && manageTab() !== "settings" && manageTab() !== "history"}><Subscriptions tab={manageTab()} onTab={tab => manage(tab, true)} onBack={() => manage(undefined, true)} onExpired={expired} /></If>
+    <PwaControls />
   </View>;
 }
 

@@ -31,14 +31,15 @@ it("preserves the encoded PWA entry and only marks content-addressed module URLs
     const bytes = readFileSync(home);
     expect(bytes.toString()).toContain(`rel="preload" as="fetch" crossorigin href="./${module}"`);
     expect(bytes.toString()).toContain(`rel="modulepreload" href="./${browser}/runtime.js"`);
-    expect(bytes.toString()).toContain('src="/collect-pwa.js"');
+    expect(bytes.toString().split('</head>')[0]).toContain('<script src="/collect-pwa-bootstrap.js"></script>');
+    expect(bytes.toString()).not.toContain('id="collect-install"');
     expect(bytes.toString()).toContain('rel="apple-touch-icon" href="/icons/apple-touch-icon.png"');
     expect(bytes.toString()).toContain('name="apple-mobile-web-app-title" content="Collect"');
     expect(brotliDecompressSync(readFileSync(home + ".br")).equals(bytes)).toBe(true);
     expect(gunzipSync(readFileSync(home + ".gz")).equals(bytes)).toBe(true);
 
     const legacyHost = '<aside aria-label="应用安装与更新" style="position:fixed;right:8px;bottom:8px;z-index:1000"><button id="collect-install" hidden>安装 Collect</button></aside>';
-    writeFileSync(home, bytes.toString().replace(/<aside\b[\s\S]*?<\/aside>/, legacyHost));
+    writeFileSync(home, bytes.toString().replace('</body>', `${legacyHost}<script type="module" src="/collect-pwa.js"></script></body>`));
     execFileSync(process.execPath, [prepare, dir]);
     expect(readFileSync(home)).toEqual(bytes);
   } finally {

@@ -21,17 +21,20 @@ export async function saveAppearance(mode: Mode) {
   appearance.set(mode);
 }
 
-export const foreground = () => colorScheme() === "dark" ? "#e6ede8" : "#202923";
-export const accent = () => colorScheme() === "dark" ? "#91ccba" : "#1c6657";
-export const muted = () => colorScheme() === "dark" ? "#b0bcb7" : "#596860";
-export const paper = () => colorScheme() === "dark" ? "#191d1b" : "#ffffff";
-export const sidebar = () => colorScheme() === "dark" ? "#202623" : "#f3f6f3";
-export const divider = () => colorScheme() === "dark" ? "#353e38" : "#dfe5e0";
-export const selection = () => colorScheme() === "dark" ? "#263e35" : "#dcece3";
-export const inputColors = () => ({ color: foreground(), backgroundColor: colorScheme() === "dark" ? "#272d29" : "#ffffff", placeholderColor: colorScheme() === "dark" ? "#bcc7bf" : "#526259" });
+export const foreground = () => colorScheme() === "dark" ? "#e8e7e3" : "#282823";
+export const accent = () => colorScheme() === "dark" ? "#b5cec1" : "#365c4c";
+export const muted = () => colorScheme() === "dark" ? "#b4b3ab" : "#62635c";
+export const paper = () => colorScheme() === "dark" ? "#121311" : "#fdfcf9";
+export const sidebar = () => colorScheme() === "dark" ? "#1b1d19" : "#f2f1eb";
+export const divider = () => colorScheme() === "dark" ? "#343630" : "#deded5";
+export const selection = () => colorScheme() === "dark" ? "#2a3430" : "#e2e9e1";
+export const inputColors = () => ({
+  color: foreground(), placeholderColor: muted(), backgroundColor: sidebar(),
+  borderWidth: 1, borderColor: colorScheme() === "dark" ? "#777b71" : "#81857b", borderRadius: 6,
+});
 
 export const keyboardFocusRing = (color?: string) => ({
   outlineWidth: 3,
-  outlineColor: color ?? (colorScheme() === "dark" ? "#2dd4bf" : "#0b6a61"),
+  outlineColor: color ?? accent(),
   outlineOffset: -3,
 });

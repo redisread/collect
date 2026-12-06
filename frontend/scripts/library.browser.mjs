@@ -39,7 +39,7 @@ async function library(t, width = 1557) {
   await button(second).waitFor();
   if (screenshotDir) {
     await page.waitForFunction(() => !!navigator.serviceWorker.controller, undefined, { timeout: 6000 });
-    assert.equal(await page.locator('#collect-pwa-status').textContent(), '');
+    assert.equal((await page.getByTestId('collect-pwa-status').allTextContents()).join(''), '');
   }
   return { page, button, calls };
 }
@@ -233,6 +233,28 @@ for (const width of [320, 390]) {
     assert.deepEqual(clipped, {}, `Clipped at ${width}px: ${JSON.stringify(clipped)}`);
   });
 }
+
+regression('ten pages on a phone do not keep every loaded article mounted', async t => {
+  const { page, button } = await library(t, 390);
+  const rows = Array.from({ length: 300 }, (_, i) => ({ ...articles[0], id: `issue-${i}`, title: `虚拟列表示例 ${i + 1}` }));
+  const pages = [];
+  await page.route(`${origin}/api/articles?*`, route => {
+    const n = Number(new URL(route.request().url()).searchParams.get('page') || 1);
+    pages.push(n);
+    return route.fulfill({ json: { success: true, data: { articles: rows.slice((n - 1) * 30, n * 30), total: rows.length } } });
+  });
+  await page.reload();
+  await button(rows[0].title).waitFor();
+  for (let n = 2; n <= 10; n++) {
+    const received = page.waitForResponse(r => new URL(r.url()).pathname === '/api/articles' && new URL(r.url()).searchParams.get('page') === String(n));
+    await button('加载更多').click();
+    await received;
+  }
+  await button('加载更多').waitFor({ state: 'hidden' });
+  const mounted = await page.getByRole('button', { name: /^虚拟列表示例 / }).count();
+  assert.ok(mounted > 0 && mounted < 100, `Expected nearby rows only, found ${mounted}`);
+  assert.deepEqual(pages, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+});
 
 if (screenshotDir) {
   for (const width of [1557, 320, 390]) {

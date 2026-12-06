@@ -1,6 +1,6 @@
 import { foreground, inputColors } from "./appearance";
 import { cleanup, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { AlertDialog, Input } from "nsh/base";
 import { SUPPORTED_LANGUAGES } from "../../api/src/config/languages";
 import type { TranslationHistoryResponse } from "../../frontend/src/lib/types";
 import { api, RequestError } from "./api";
@@ -21,8 +21,7 @@ export function TranslationSettings(props: { historyOnly?: boolean; account: str
     model = signal(""),
     url = signal(""),
     key = signal("");
-  const confirm = signal(""),
-    message = signal(""),
+  const message = signal(""),
     busy = signal(false);
   let alive = true;
   cleanup(() => {
@@ -63,13 +62,13 @@ export function TranslationSettings(props: { historyOnly?: boolean; account: str
     });
   }
   function edit(profile?: AiProfile) {
+    if (busy()) return;
     editing.set(profile ?? null);
     name.set(profile?.name ?? "");
     model.set(profile?.model ?? "");
     url.set(profile?.baseUrl ?? "");
     key.set("");
     kind.set(profile?.kind ?? "openai-compatible");
-    confirm.set("");
     form.set(true);
   }
   function save() {
@@ -98,19 +97,27 @@ export function TranslationSettings(props: { historyOnly?: boolean; account: str
       await services();
     });
   }
+  function remove(title: string, label: string, action: () => Promise<void>) {
+    return run(async () => {
+      const result = await AlertDialog.show({ title, closeOnEscape: true,
+        actions: [{ id: "cancel", label: "取消删除", role: "cancel" }, { id: "delete", label, role: "destructive" }] });
+      if (alive && result.action === "delete") await action();
+    });
+  }
+  const fieldStyle = () => ({ ...inputColors(), minHeight: 44, paddingHorizontal: 10 });
   void load();
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: 16 }}>
       <If when={busy()}>
-        <Text style={{ color: foreground() }}>正在处理…</Text>
+        <Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>正在处理…</Text>
       </If>
       <If when={!!message()}>
         <Text style={{ color: foreground() }} accessibilityLiveRegion="polite">{message()}</Text>
       </If>
-      <Action label={props.historyOnly ? "刷新翻译历史" : "刷新翻译设置"} onPress={load} />
-      <If when={!busy()}>
-        <If when={!props.historyOnly}><Choice
-          accessibilityLabel="翻译目标语言"
+
+      <If when={!props.historyOnly}>
+        <Choice
+          disabled={busy()} accessibilityLabel="翻译目标语言"
           value={language()}
           items={SUPPORTED_LANGUAGES.map((l) => ({ value: l.code, title: l.label }))}
           onChange={({ value }) =>
@@ -121,7 +128,7 @@ export function TranslationSettings(props: { historyOnly?: boolean; account: str
           }
         />
         <Choice
-          accessibilityLabel="翻译服务"
+          disabled={busy()} accessibilityLabel="翻译服务"
           value={active()}
           items={[
             { value: "", title: "默认翻译" },
@@ -142,37 +149,29 @@ export function TranslationSettings(props: { historyOnly?: boolean; account: str
                 <Text style={{ color: foreground() }}>
                   {p().name} · {p().model}
                 </Text>
-                <Action label={"编辑 " + p().name} onPress={() => edit(p())} />
-                <Action
-                  label={"测试 " + p().name}
-                  onPress={() =>
-                    run(async () => {
-                      const result = await translations.test(account, p().id);
-                      if (alive) message.set(result.text);
-                    })
-                  }
-                />
-                <Action label={"删除 " + p().name} onPress={() => confirm.set(p().id)} />
-                <If when={confirm() === p().id}>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                  <Action toolbar label={"编辑 " + p().name} onPress={() => edit(p())} />
                   <Action
-                    label="确认删除服务"
+                    toolbar label={"测试 " + p().name}
                     onPress={() =>
                       run(async () => {
-                        await translations.remove(account, p().id);
-                        confirm.set("");
-                        await services();
+                        const result = await translations.test(account, p().id);
+                        if (alive) message.set(result.text);
                       })
                     }
                   />
-                  <Action label="取消删除" onPress={() => confirm.set("")} />
-                </If>
+                  <Action toolbar label={"删除 " + p().name} onPress={() => {
+                    const profile = p();
+                    void remove(profile.name, "确认删除服务", async () => { await translations.remove(account, profile.id); await services(); });
+                  }} />
+                </View>
               </View>
             )}
           </Each>
         </If>
         <If when={form()}>
           <Choice
-            accessibilityLabel="服务类型"
+            disabled={busy()} accessibilityLabel="服务类型"
             value={kind()}
             items={[
               { value: "openai-compatible", title: "OpenAI 兼容" },
@@ -187,75 +186,68 @@ export function TranslationSettings(props: { historyOnly?: boolean; account: str
               }
             }}
           />
-          <Input style={inputColors()}
+          <Input readonly={busy()} style={fieldStyle()}
             accessibilityLabel="服务名称"
             placeholder="服务名称"
             value={name()}
             onChange={({ value }) => name.set(value)}
           />
-          <Input style={inputColors()}
+          <Input readonly={busy()} style={fieldStyle()}
             accessibilityLabel="服务地址"
             placeholder="HTTPS API 地址"
             value={url()}
             onChange={({ value }) => url.set(value)}
           />
-          <Input style={inputColors()}
+          <Input readonly={busy()} style={fieldStyle()}
             accessibilityLabel="模型名称"
             placeholder="模型名称"
             value={model()}
             onChange={({ value }) => model.set(value)}
           />
-          <Input style={inputColors()}
+          <Input readonly={busy()} style={fieldStyle()}
             accessibilityLabel="API 密钥"
             placeholder={editing() ? "留空保留已有密钥" : "API 密钥"}
             masked
             value={key()}
             onChange={({ value }) => key.set(value)}
           />
-          <Action label="保存翻译服务" onPress={save} />
+          <Action primary label="保存翻译服务" onPress={save} />
           <Action
-            label="取消编辑"
+            toolbar label="取消编辑"
             onPress={() => {
+              if (busy()) return;
               key.set("");
               form.set(false);
             }}
           />
         </If>
-        </If><If when={!!history()}>
-          <Text style={{ color: foreground() }}>翻译历史 · 共 {history()?.total} 条</Text>
-          <Each of={history()?.items ?? []} key={(r) => r.id}>
-            {(r) => (
-              <View>
-                <Text style={{ color: foreground() }}>
-                  {r().articleTitle || "未命名文章"} · {r().targetLang} · {r().translatedAt}
-                </Text>
-                <Action label="删除记录" onPress={() => confirm.set(r().id)} />
-                <If when={confirm() === r().id}>
-                  <Action
-                    label="确认删除记录"
-                    onPress={() =>
-                      run(async () => {
-                        await translations.forget(account, r().id);
-                        confirm.set("");
-                        await page(
-                          Math.min(history()!.page, Math.max(1, Math.ceil((history()!.total - 1) / 20))),
-                        );
-                      })
-                    }
-                  />
-                  <Action label="取消删除" onPress={() => confirm.set("")} />
-                </If>
-              </View>
-            )}
-          </Each>
-          <If when={(history()?.page ?? 1) > 1}>
-            <Action label="上一页记录" onPress={() => run(() => page(history()!.page - 1))} />
-          </If>
-          <If when={(history()?.page ?? 1) * 20 < (history()?.total ?? 0)}>
-            <Action label="下一页记录" onPress={() => run(() => page(history()!.page + 1))} />
-          </If>
+      </If>
+      <If when={!!history()}>
+        <Text style={{ color: foreground() }}>翻译历史 · 共 {history()?.total} 条</Text>
+        <Each of={history()?.items ?? []} key={(r) => r.id}>
+          {(r) => (
+            <View>
+              <Text style={{ color: foreground() }}>
+                {r().articleTitle || "未命名文章"} · {r().targetLang} · {r().translatedAt}
+              </Text>
+              <Action toolbar label="删除记录" onPress={() => {
+                const record = r();
+                void remove(record.articleTitle || "未命名文章", "确认删除记录", async () => {
+                  await translations.forget(account, record.id);
+                  await page(Math.min(history()!.page, Math.max(1, Math.ceil((history()!.total - 1) / 20))));
+                });
+              }} />
+            </View>
+          )}
+        </Each>
+        <If when={(history()?.page ?? 1) > 1}>
+          <Action label="上一页记录" onPress={() => run(() => page(history()!.page - 1))} />
+        </If>
+        <If when={(history()?.page ?? 1) * 20 < (history()?.total ?? 0)}>
+          <Action label="下一页记录" onPress={() => run(() => page(history()!.page + 1))} />
         </If>
       </If>
+      <Action toolbar label={props.historyOnly ? "刷新翻译历史" : "刷新翻译设置"} onPress={load} />
     </View>
   );
 }

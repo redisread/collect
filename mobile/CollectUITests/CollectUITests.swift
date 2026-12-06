@@ -161,6 +161,30 @@ final class CollectUITests: XCTestCase {
     XCTAssertEqual(retained["readingProgress"] as? Int, expected)
     XCTAssertEqual(retained["hasBody"] as? Bool, true)
 
+    tap("返回列表", in: app)
+    tap("设置", in: app)
+    tap("退出登录", in: app)
+    tap("确认退出", in: app)
+    tap("创建新账号", in: app)
+    let newEmail = "reader-\(UUID().uuidString.lowercased())@example.test"
+    fill("名字", "Second Reader", in: app)
+    fill("邮箱", newEmail, in: app)
+    let newPassword = app.secureTextFields["密码"]
+    XCTAssertTrue(newPassword.waitForExistence(timeout: 8))
+    newPassword.tap()
+    newPassword.typeText("r")
+    let suggestion = app.buttons["GenerateStrongPasswordButton"]
+    if suggestion.waitForExistence(timeout: 3) {
+      app.buttons["xmark"].tap()
+    }
+    newPassword.tap()
+    newPassword.typeText(UUID().uuidString)
+    tap("创建账号", in: app)
+    XCTAssertTrue(app.staticTexts["暂无文章"].waitForExistence(timeout: 15))
+    XCTAssertFalse(app.buttons["★ Offline reader fixture"].exists)
+    if later.waitForExistence(timeout: 3) { later.tap() }
+    tap("设置", in: app)
+    XCTAssertTrue(app.staticTexts[newEmail].waitForExistence(timeout: 5))
   }
 
   @MainActor func testSharedReader() {
@@ -311,6 +335,24 @@ final class CollectUITests: XCTestCase {
     tap("返回列表", in: app)
     XCTAssertTrue(app.buttons["给阅读留一点时间"].exists)
     XCTAssertTrue(app.buttons["目录中的文章"].exists)
+  }
+
+  @MainActor func testReaderSettingsSurviveFilePickerCancellation() {
+    let app = preview()
+    tap("设置", in: app)
+    tap("个人资料", in: app)
+    XCTAssertTrue(app.textFields["显示名称"].waitForExistence(timeout: 5))
+    tap("返回设置", in: app)
+    tap("文章保存期限", in: app)
+    let retentionNotice = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "从首次采集起计算")).firstMatch
+    XCTAssertTrue(retentionNotice.waitForExistence(timeout: 5))
+    tap("返回设置", in: app)
+    tap("导入 OPML", in: app)
+    let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "取消"])).firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 8), app.debugDescription)
+    cancel.tap()
+    tap("返回阅读器", in: app)
+    XCTAssertTrue(app.buttons["给阅读留一点时间"].waitForExistence(timeout: 5))
   }
 
   @MainActor func testAppearanceAndSortSettings() {

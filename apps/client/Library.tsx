@@ -1,6 +1,7 @@
 import { compactArticle } from "../../api/src/lib/compact-article";
 import { divider, foreground, muted, paper, sidebar } from "./appearance";
-import { cleanup, computed, keymap, Scroll, signal, Storage, Text, UrlScheme, View, windowSize } from "nsh";
+import { cleanup, computed, keymap, List, type ListRef, Scroll, signal, Storage, Text, UrlScheme, View, windowSize } from "nsh";
+import { Collapsible, ResizablePanel, ResizablePanelGroup, Toolbar } from "nsh/base";
 import { api, type Article, type CompactArticle, type Feed, type Folder, type SmartGroup, RequestError } from "./api";
 import { LibraryControl } from "./LibraryControl";
 import { ArticleRow } from "./ArticleRow";
@@ -40,9 +41,17 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     if (next.has(id)) next.delete(id); else next.add(id);
     collapsed.set(next);
   }
-  const sections = computed(() => [...folders(), { id: "", name: "未分类" }].map(folder => ({
-    ...folder, feeds: feeds().filter(feed => (feed.folderId ?? "") === folder.id),
-  })));
+  const feedById = computed(() => new Map(feeds().map(feed => [feed.id, feed])));
+  const sections = computed(() => {
+    const byFolder = new Map<string, Feed[]>();
+    for (const feed of feeds()) {
+      const key = feed.folderId ?? "";
+      const siblings = byFolder.get(key);
+      if (siblings) siblings.push(feed);
+      else byFolder.set(key, [feed]);
+    }
+    return [...folders(), { id: "", name: "未分类" }].map(folder => ({ ...folder, feeds: byFolder.get(folder.id) ?? [] }));
+  });
   function scopeKey(r: Route) {
     if (r.query) return "query:" + r.query;
     if (r.group) return "group:" + r.group;
@@ -70,11 +79,12 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   }
   const directoryRefs = new Map<string, ViewRef>();
   const directoryOrder = computed(() => [...links().map(link => link.key), ...sections().flatMap(folder => [
-    "disclose:" + folder.id, ...(collapsed().has(folder.id) ? [] : folder.feeds.map(feed => "feed:" + feed.id)),
+    "disclose:" + folder.id, ...(folder.id ? ["folder:" + folder.id] : []),
+    ...(collapsed().has(folder.id) ? [] : folder.feeds.map(feed => "feed:" + feed.id)),
   ])]);
   function directoryFocus(id: string) {
     return {
-      onRef: (ref: ViewRef) => directoryRefs.set(id, ref),
+      onRef: (ref: ViewRef) => { directoryRefs.set(id, ref); },
       onStep: (delta: number) => {
         const order = directoryOrder();
         focusRow(directoryRefs.get(order[order.indexOf(id) + delta]));
@@ -88,11 +98,33 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   const dropZones = new Map<string, ViewRef>();
   let pendingDetailFocus = "";
   let detailFocus: ViewRef | undefined;
-  const rowFocus = new Map<string,ViewRef>();
+  const rowFocus = new Map<string, ViewRef>();
+  let articleList: ListRef | undefined;
+  let fullyVisible = new Set<string>();
+  let pendingRowFocus = "";
+  function showRow(id: string, focus: boolean) {
+    pendingRowFocus = "";
+    const ref = rowFocus.get(id);
+    if (!fullyVisible.has(id)) {
+      const index = articles().findIndex(row => row.id === id);
+      if (index < 0) return;
+      articleList?.scrollToIndex({ index, animated: false, viewPosition: 0.5 });
+    }
+    if (focus && ref) focusRow(ref);
+    else if (focus) pendingRowFocus = id;
+  }
+  function registerRow(id: string, ref: ViewRef) {
+    rowFocus.set(id, ref);
+    if (pendingRowFocus === id) {
+      pendingRowFocus = "";
+      focusRow(ref);
+    }
+    return () => { if (rowFocus.get(id) === ref) rowFocus.delete(id); };
+  }
   function moveRowFocus(id: string, direction: number) {
     const rows = articles();
     const next = rows[rows.findIndex(row => row.id === id) + direction];
-    if (next) focusRow(rowFocus.get(next.id));
+    if (next) showRow(next.id, true);
   }
   function column(index: number) {
     if (index === 1) {
@@ -100,7 +132,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       directoryRefs.get("all")?.focus();
     } else if (index === 2) {
       if (!wide()) list();
-      rowFocus.get(active()?.id ?? articles()[0]?.id)?.focus();
+      showRow(active()?.id ?? articles()[0]?.id ?? "", true);
     } else if (active()) detailFocus?.focus();
     else if (articles()[0]) { pendingDetailFocus = articles()[0].id; open(pendingDetailFocus); }
   }
@@ -167,6 +199,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       removedIndex.set(null);
     }
     menu.set(false);
+    pendingRowFocus = "";
     const returningToUnread = !!route().article && !target.article && target.searchFilter === "unread";
     const ticket = ++generation;
     if (pendingDetailFocus !== target.article) pendingDetailFocus = "";
@@ -177,7 +210,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
     }
     const scope = JSON.stringify([target.feed, !!target.starred, target.query, target.group, target.folder, target.searchFilter]);
     const loadList = refresh || returningToUnread || loadedFeed !== scope;
-    if (loadedFeed !== scope) { rowFocus.clear(); articles.set([]); total.set(0); loadedFeed = undefined; }
+    if (loadedFeed !== scope) { articles.set([]); total.set(0); loadedFeed = undefined; }
     loading.set(true);
     error.set("");
     try {
@@ -218,13 +251,13 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       if (ticket === generation) {
         loading.set(false);
         if (wide() && target.article) {
-          rowFocus.get(target.article)?.reveal({ vertical: "nearest", animated: false });
+          showRow(target.article, false);
         }
         if (returnFocus && !target.article && !target.subscriptions) {
           const id = articles().some(item => item.id === returnFocus) ? returnFocus : articles()[0]?.id;
           returnFocus = "";
           if (id) setTimeout(() => {
-            if (alive && generation === ticket && !route().article) rowFocus.get(id)?.focus();
+            if (alive && generation === ticket && !route().article) showRow(id, true);
           }, 0);
         }
       }
@@ -404,7 +437,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
 
   return <View style={{ flex: 1, minHeight: 0, backgroundColor: paper() }}>
     <If when={wide() || !route().article || menu()}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", minHeight: wide() ? 58 : 48, paddingHorizontal: wide() ? 22 : 6,
+      <View role="navigation" accessibilityLabel="资料库工具" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", minHeight: wide() ? 54 : 48, paddingHorizontal: wide() ? 22 : 6,
         borderBottomWidth: 1, borderBottomColor: divider(), gap: 2 }}>
         <If when={wide()}><Text style={{ flex: 1, color: foreground(), fontSize: 24, fontWeight: 750, letterSpacing: -1 }}>Collect</Text></If>
         <LibraryControl icon="search" label="搜索文章" expanded={searching()} onRef={ref => { searchTrigger = ref; }}
@@ -416,60 +449,64 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
           onPress={() => { searching.set(false); readerTools.set(false); menu.set(!menu()); }} />
       </View>
     </If>
-    <If when={menu()}><View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+    <If when={menu()}><Toolbar accessibilityLabel="更多选项" style={{ flexWrap: "wrap", gap: 6, paddingHorizontal: 8 }}>
       <Action label="快捷键" onPress={()=>help.set(!help())} />
       <Action label="刷新" onPress={refresh} />
       <Action label="管理订阅" onPress={async () => { flushReader?.(); await writes; props.onManage(); }} />
       <Action label="个人设置" onPress={async () => { flushReader?.(); await writes; props.onSettings(); }} />
       <Action label="退出登录" onPress={async () => { flushReader?.(); await writes; props.onLogout(); }} />
-    </View></If>
+    </Toolbar></If>
     <If when={help()}><Text style={{ color: foreground() }}>J / K 上下篇，^ / $ 第一篇或末篇，gg / G 正文顶部或底部，M 已读，S 收藏，L 稍后读，O 原文，E 提取，T 翻译，V 切换原文、译文和双语，R 刷新，/ 搜索，1 / 2 / 3 切换栏，Esc 返回，? 帮助。</Text></If>
     <If when={searching()}><SearchForm route={route()} feeds={feeds()} folders={folders()} onSearch={next => {
       searching.set(false); go(next);
     }} onCancel={closeSearch} /></If>
     <If when={!!error()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">{error()}</Text></If>
-    <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
-      <If when={wide() || route().subscriptions}>
-        <View style={{ width: wide() ? railWidth() : "100%", paddingHorizontal: 12, paddingTop: wide() ? 20 : 8,
-          backgroundColor: sidebar(), borderEndWidth: wide() ? 1 : 0, borderEndColor: divider() }}>
+    <ResizablePanelGroup style={{ flex: 1, minHeight: 0 }} handleStyle={{ backgroundColor: divider() }} handleAccessibilityLabel="调整栏宽">
+      <ResizablePanel visible={wide() || route().subscriptions} size={wide() ? railWidth() : undefined} minSize={wide() ? 184 : 0} fixed={wide()}>
+        <If when={wide() || route().subscriptions}><View role="navigation" accessibilityLabel="资料库" style={{ flex: 1, paddingHorizontal: 12, paddingTop: wide() ? 20 : 8, backgroundColor: sidebar() }}>
           <Scroll style={{ flex: 1 }}><View style={{ paddingBottom: 20 }}>
             <Each of={links()} key={link => link.key}>{link => <LibraryControl {...directoryFocus(link().key)}
               icon={link().icon} label={link().label} selected={currentScope() === link().key} onPress={() => link().open()} />}</Each>
             <Text style={{ color: muted(), marginTop: 24, marginBottom: 6, paddingHorizontal: 10, fontSize: 13, fontWeight: 600 }}>订阅</Text>
-            <Each of={sections()} key={folder => folder.id}>{folder => <View>
+            <Each of={sections()} key={folder => folder.id}>{folder => <Collapsible open={!collapsed().has(folder().id)}
+              content={<View><Each of={folder().feeds} key={feed => feed.id}>{feed => <View {...feedGesture(feed().id)}>
+                <LibraryControl {...directoryFocus("feed:" + feed().id)} nested compact={wide()} selected={currentScope() === "feed:" + feed().id} label={feed().title}
+                  onPress={() => { if (!dragging()) list(feed().id, false); }} />
+              </View>}</Each></View>}>
               <View ref={ref => dropZones.set(folder().id, ref)} style={{ flexDirection: "row", alignItems: "center" }}>
                 <LibraryControl {...directoryFocus("disclose:" + folder().id)} fill icon="folder" label={folder().name} name={folder().name + "文件夹"}
                   expanded={!collapsed().has(folder().id)} onPress={() => toggleFolder(folder().id)} />
-                <If when={!!folder().id}><LibraryControl compact label="查看" name={"查看文件夹：" + folder().name}
-                  onStep={directoryFocus("disclose:" + folder().id).onStep} selected={currentScope() === "folder:" + folder().id} onPress={() => go({feed:"",folder:folder().id,article:"",subscriptions:false})} /></If>
+                <If when={!!folder().id}><LibraryControl {...directoryFocus("folder:" + folder().id)} compact label="查看" name={"查看文件夹：" + folder().name}
+                  selected={currentScope() === "folder:" + folder().id} onPress={() => go({feed:"",folder:folder().id,article:"",subscriptions:false})} /></If>
               </View>
-              <If when={!collapsed().has(folder().id)}>
-                <Each of={folder().feeds} key={feed => feed.id}>{feed => <View {...feedGesture(feed().id)}>
-                  <LibraryControl {...directoryFocus("feed:" + feed().id)} nested compact={wide()} selected={currentScope() === "feed:" + feed().id} label={feed().title} onPress={() => { if (!dragging()) list(feed().id, false); }} />
-                </View>}</Each>
-              </If>
-            </View>}</Each>
+            </Collapsible>}</Each>
           </View></Scroll>
-        </View>
-      </If>
-      <If when={wide() || (!route().article && !route().subscriptions)}>
-        <View style={{ flex: inColumns() ? undefined : 1, minWidth: 0, width: inColumns() ? Math.min(368, windowSize().width * 0.25) : undefined,
-          paddingHorizontal: inColumns() || !wide() ? 8 : 32, borderEndWidth: inColumns() ? 1 : 0, borderEndColor: divider() }}>
+        </View></If>
+      </ResizablePanel>
+      <ResizablePanel visible={wide() || (!route().article && !route().subscriptions)} minSize={inColumns() ? 212 : 0}
+        size={inColumns() ? Math.min(368, windowSize().width * 0.25) : undefined} fixed={inColumns()}>
+        <View style={{ flex: 1, minWidth: 0, paddingHorizontal: inColumns() || !wide() ? 8 : 32 }}>
           <View style={{ flex: 1, width: "100%", maxWidth: 1000, alignSelf: "center" }}>
           <View style={{ flexDirection: "row", alignItems: "baseline", gap: 12, paddingHorizontal: 15, paddingTop: wide() ? 24 : 16,
             paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: divider() }}>
             <Text style={{ flex: 1, minWidth: 0, color: foreground(), fontSize: wide() && !inColumns() ? 30 : 22, fontWeight: 700 }}>{listTitle()}</Text>
             <If when={total() > 0}><Text style={{ fontSize: 13, color: muted() }}>{total()} 篇</Text></If>
           </View>
-          <Scroll style={{ flex: 1 }}><View>
-            <If when={!loading() && !error() && !articles().length}><Text style={{ color: foreground() }}>暂无文章</Text></If>
-            <Each of={articles()} key={article => article.id}>{row => <ArticleRow layout={wide() && !inColumns() ? "index" : "compact"} selected={route().article === row().id} source={feeds().find(f => f.id === row().feedId)?.title} onRef={ref => rowFocus.set(row().id, ref)} article={row()} onStep={direction => moveRowFocus(row().id, direction)} onFlag={field=>flag(field,row())} onOpen={() => open(row().id)} />}</Each>
-            <If when={articles().length < total()}><Action label="加载更多" onPress={more} /></If>
-          </View></Scroll>
+          <List each={articles()} ref={ref => { articleList = ref; }} keyExtractor={row => row.id}
+            estimatedItemSize={inColumns() || !wide() ? 70 : 60} style={{ flex: 1 }}
+            viewabilityConfig={{ itemVisibleThreshold: 1 }} onViewableItemsChange={({ viewableItems }) => {
+              fullyVisible = new Set(viewableItems.map(item => item.key));
+            }}
+            empty={<If when={!loading() && !error()}><Text style={{ color: muted(), padding: 16 }}>暂无文章</Text></If>}
+            footer={<If when={articles().length < total()}><Action toolbar label="加载更多" onPress={more} /></If>}>
+            {row => <ArticleRow layout={wide() && !inColumns() ? "index" : "compact"} selected={route().article === row().id}
+              source={feedById().get(row().feedId)?.title} onRef={ref => registerRow(row().id, ref)} article={row()}
+              onStep={direction => moveRowFocus(row().id, direction)} onFlag={field => flag(field, row())} onOpen={() => open(row().id)} />}
+          </List>
           </View>
         </View>
-      </If>
-      <If when={!!route().article}>
+      </ResizablePanel>
+      <ResizablePanel visible={!!route().article} minSize={wide() ? 320 : 0}>
         <View style={{ flex: 1, minWidth: 0, paddingHorizontal: wide() ? 24 : 12, paddingVertical: wide() ? 20 : 8 }}>
           <View style={{ flex: 1, width: "100%", maxWidth: 780, alignSelf: "center" }}>
           <Each of={active() ? [active()!] : []} key={item => item.id + ":" + (item.content ?? "")}>{item =>
@@ -487,7 +524,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
           </If>
           </View>
         </View>
-      </If>
-    </View>
+      </ResizablePanel>
+    </ResizablePanelGroup>
   </View>;
 }

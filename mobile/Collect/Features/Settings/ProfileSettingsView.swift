@@ -5,6 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ProfileSettingsView: View {
+  var avatarOnly = false
   @Environment(LibraryStore.self) private var store
   @State private var name = ""
   @State private var image: CGImage?
@@ -22,11 +23,12 @@ struct ProfileSettingsView: View {
   }
   var body: some View {
     Form {
-      profileFields
+      if !avatarOnly { profileFields }
+      else if let image { Image(decorative: image, scale: 1).resizable().scaledToFit().frame(height: 80) }
       avatarFields
       if busy { ProgressView() }
       if let message { Text(message).foregroundStyle(.secondary) }
-    }.navigationTitle("个人资料")
+    }.navigationTitle(avatarOnly ? "头像" : "个人资料")
       .task { await load() }
       .task(id: selection) { await loadPhoto() }
   }

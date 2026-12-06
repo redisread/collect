@@ -1,5 +1,6 @@
+import { effect, PanResponder, Text, View, type ViewRef } from "nsh";
+import { Button } from "nsh/base";
 import { accent, divider, foreground, keyboardFocusRing, muted, selection } from "./appearance";
-import { PanResponder, Text, View, colorScheme, type ViewRef } from "nsh";
 import { verticalKeys } from "./navigation";
 import type { CompactArticle } from "./api";
 
@@ -8,7 +9,7 @@ export function ArticleRow(props: {
   source?: string;
   layout?: "index" | "compact";
   selected?: boolean;
-  onRef: (ref: ViewRef) => void;
+  onRef: (ref: ViewRef) => void | (() => void);
   onOpen: () => void;
   onStep?: (direction: number) => void;
   onFlag: (field: "isRead" | "isStarred") => void;
@@ -16,51 +17,32 @@ export function ArticleRow(props: {
   let dragged = false;
   const pan = PanResponder.create({
     onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
-    onPanResponderGrant: () => {
-      dragged = true;
-    },
+    onPanResponderGrant: () => { dragged = true; },
     onPanResponderRelease: (_, g) => {
       if (Math.abs(g.dx) >= 60) props.onFlag(g.dx < 0 ? "isRead" : "isStarred");
-      setTimeout(() => {
-        dragged = false;
-      }, 0);
+      setTimeout(() => { dragged = false; }, 0);
     },
-    onPanResponderTerminate: () => {
-      dragged = false;
-    },
+    onPanResponderTerminate: () => { dragged = false; },
   });
   const index = () => props.layout === "index";
   const title = () => (props.article.isStarred ? "★ " : "") + props.article.title;
-  return (
-    <View
-      {...pan.panHandlers}
-      {...verticalKeys(props.onStep)}
-      ref={props.onRef}
-      role="button"
-      focusVisibleStyle={keyboardFocusRing()}
-      accessibilityState={props.selected ? { current: "page" } : undefined}
+  // A List cell keeps its button when it starts representing a different article.
+  // The owner's registration reads the current id and releases the old mapping.
+  const register = (ref: ViewRef) => effect(() => props.onRef(ref));
+  return <View {...pan.panHandlers} {...verticalKeys(props.onStep)}>
+    <Button ref={register} onPress={() => { if (!dragged) props.onOpen(); }}
+      accessibilityState={{ current: props.selected ? "page" : undefined }}
       accessibilityLabel={props.selected ? title() + "，当前文章" : title()}
-      onPress={() => {
-        if (!dragged) props.onOpen();
-      }}
-      style={props.layout ? {
-        flexDirection: index() ? "row" : "column", alignItems: index() ? "center" : "stretch",
-        gap: index() ? 28 : 4, paddingHorizontal: 12, paddingVertical: index() ? 18 : 12,
-        borderBottomWidth: 1, borderBottomColor: divider(), borderStartWidth: 3,
-        borderStartColor: props.selected ? accent() : "transparent", backgroundColor: props.selected ? selection() : "transparent", cursor: "pointer",
-      } : {
-        padding: 14,
-        gap: 5,
-        borderLeftWidth: 3,
-        borderLeftColor: props.selected ? (colorScheme() === "dark" ? "#2dd4bf" : "#0b6a61") : "transparent",
-        borderRadius: 8,
-        backgroundColor: props.selected ? (colorScheme() === "dark" ? "#303d4a" : "#e8eff7") : (colorScheme() === "dark" ? "#202122" : "#ffffff"),
-      }}
-    >
-      <Text style={{ flex: index() ? 1 : undefined, minWidth: 0,
-        fontSize: index() ? 18 : 17, lineHeight: index() ? 28 : props.layout ? 24 : undefined,
-        color: foreground(), fontWeight: props.article.isRead ? 400 : props.layout ? 650 : 700 }}>{title()}</Text>
+      focusVisibleStyle={keyboardFocusRing()} hoverStyle={{ backgroundColor: selection() }}
+      style={{ flexDirection: index() ? "row" : "column", alignItems: index() ? "center" : "stretch",
+        gap: index() ? 28 : 4, paddingHorizontal: 14, paddingVertical: index() ? 16 : 12,
+        borderBottomWidth: 1, borderBottomColor: divider(), borderStartWidth: 2,
+        borderStartColor: props.selected ? accent() : "transparent",
+        backgroundColor: props.selected ? selection() : "transparent", cursor: "pointer" }}>
+      <Text style={{ flex: index() ? 1 : undefined, minWidth: 0, fontSize: index() ? 18 : 16,
+        lineHeight: index() ? 28 : 24, color: props.article.isRead && !props.selected ? muted() : foreground(),
+        fontWeight: props.article.isRead ? 400 : 600 }}>{title()}</Text>
       <If when={!!props.source}><Text style={{ width: index() ? 152 : undefined, fontSize: 13, lineHeight: 19, color: muted() }}>{props.source}</Text></If>
-    </View>
-  );
+    </Button>
+  </View>;
 }
