@@ -146,6 +146,35 @@ function App() {
     return folderId !== null ? {folderId} : selectedFeedId() ? {feedId: selectedFeedId()} : {};
   }
 
+  async function reloadSearchResults() {
+    if (!searchOpen() || !searchSubmitted() || !searchQuery().trim()) return;
+    const query = searchQuery().trim();
+    const scope = searchScope();
+    const ticket = ++searchGeneration;
+    const pagesToRestore = searchPageNumber();
+    const articles: Row[] = [];
+    let total = 0;
+    let lastPage = 0;
+    searchError.set("");
+    try {
+      for (let page = 1; page <= pagesToRestore; page++) {
+        const result = await call<SearchPage>("search", {query, page, ...scope});
+        if (ticket !== searchGeneration || !searchOpen()) return;
+        articles.push(...result.articles);
+        total = result.total;
+        lastPage = page;
+        if (articles.length >= total || result.articles.length === 0) break;
+      }
+      searchRows.set(articles);
+      searchPageNumber.set(lastPage);
+      searchTotal.set(total);
+    } catch (error) {
+      if (ticket !== searchGeneration || !searchOpen()) return;
+      if (!(await call<{signedIn: boolean}>("session").catch(() => ({signedIn: false}))).signedIn) { reset(); return; }
+      searchError.set(error instanceof Error ? error.message : "联网搜索失败，请重试");
+    }
+  }
+
   async function submitSearch(pageNumber = 1) {
     if (!searchQuery().trim()) { searchError.set("请输入关键词"); return; }
     if (busy()) return;
@@ -208,6 +237,7 @@ function App() {
     rows.set([]);
     next.set(null);
     offlinePage.set(false);
+    closeSearch();
     return true;
   }
 
@@ -282,7 +312,9 @@ function App() {
   function updateRow(updated: Partial<Row> & {id: string}) {
     if (updated.removed) {
       rows.set(rows().filter(item => item.id !== updated.id));
+      searchRows.set(searchRows().filter(item => item.id !== updated.id));
       if (current()?.id === updated.id) current.set(null);
+      if (searchOpen()) void reloadSearchResults();
       message.set("文章已删除，已从列表移除");
       return;
     }
