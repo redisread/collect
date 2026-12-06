@@ -64,10 +64,7 @@ function App() {
 
   function closeManagement() {
     managing.set(false);
-    void run(async () => {
-      await loadDirectory(false);
-      await load();
-    });
+    void run(refreshList);
   }
 
   function clearDirectory() {
@@ -123,6 +120,14 @@ function App() {
     feeds.set(feedList.data.filter(feed => !feed.unsubscribedAt));
     folders.set(folderList.data);
     if (open) directoryOpen.set(true);
+  }
+
+  async function refreshList() {
+    // The article cache remains useful when this account has never opened the
+    // subscription directory. Keep the last known directory and still attempt
+    // the selected article scope if refreshing its metadata is unavailable.
+    try { await loadDirectory(false); } catch {}
+    await load();
   }
 
   function toggleDirectory() {
@@ -231,7 +236,7 @@ function App() {
       <View style={{flexDirection: "row", gap: 8}}>
         <Action label="管理订阅" onPress={() => { if (!busy()) { tab.set("feeds"); managing.set(true); } }}/>
         <Action label="订阅目录" expanded={directoryOpen()} onPress={toggleDirectory}/>
-        <Action label="刷新" onPress={() => void run(async () => { await loadDirectory(false); await load(); })}/>
+        <Action label="刷新" onPress={() => void run(refreshList)}/>
         <Action label="退出登录" onPress={() => void run(async () => { try { await call("logout"); } finally { reset(); } })}/>
       </View>
       <If when={directoryOpen()}>
