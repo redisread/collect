@@ -1,6 +1,7 @@
 import { host, Scroll, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { Action } from "../client/Action";
+import { PhotoAvatar } from "./PhotoAvatar";
 import { Choice } from "../client/Choice";
 import {
   divider,
@@ -11,6 +12,7 @@ import {
 } from "../client/appearance";
 
 type Preferences = {
+  hasAvatar: boolean;
   name: string;
   email: string;
   appearance: string;
@@ -96,11 +98,6 @@ export function Settings(props: { onBack: () => void }) {
       preview.set(null);
       message.set("");
     }
-  }
-  function systemPanel(panel: "avatar") {
-    void run(async () => {
-      await host.call("systemSettings", { panel });
-    });
   }
   const load = () =>
     run(async () => {
@@ -306,7 +303,10 @@ export function Settings(props: { onBack: () => void }) {
                 });
             }}
           />
-          <Action label="更新头像" onPress={() => systemPanel("avatar")} />
+          <PhotoAvatar
+            hasAvatar={prefs()?.hasAvatar ?? false}
+            onSaved={(hasAvatar) => prefs.set({ ...prefs()!, hasAvatar })}
+          />
         </If>
         <If when={page() === "retention"}>
           <Choice

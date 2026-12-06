@@ -9,7 +9,7 @@ func loadReaderBundle(into view: NshAppView) throws {
 }
 
 private enum ReaderDestination: String, Identifiable {
-  case library, avatar
+  case library
   var id: Self { self }
 }
 
@@ -54,7 +54,6 @@ struct NshReaderScreen: View {
     .sheet(item: $destination, onDismiss: { toolsRevision &+= 1 }) { item in
       switch item {
       case .library: LibraryView()
-      case .avatar: NavigationStack { ProfileSettingsView(avatarOnly: true) }
       }
     }
   }
@@ -146,14 +145,6 @@ private struct ReaderSurface: UIViewRepresentable {
     view.handle("subscription") { data in try await services.subscription(data) }
     view.handle("annotation") { data in try await services.annotation(data) }
     view.handle("settings") { data in try await services.settings(data, files: files) }
-    view.handle("systemSettings") { data in
-      try checkAccount()
-      guard let name = (data as? [String: String])?["panel"],
-        let panel = ReaderDestination(rawValue: name), panel != .library
-      else { throw APIError(status: 400, message: "无效的系统操作") }
-      present(panel)
-      return true
-    }
     view.handle("translateArticle") { data in
       let id = try record(data).articleID
       let output = try await store.translateArticle(id)

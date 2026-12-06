@@ -1,4 +1,6 @@
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 @MainActor
 struct ReaderServices {
@@ -126,6 +128,34 @@ struct ReaderServices {
       try await update("/api/settings/translation", ["targetLanguage": value])
       try store.savePreferences(ReaderPreferences(articleRetentionDays: store.articleRetentionDays,
         translationTargetLanguage: value, articleSortOrder: store.articleSortOrder))
+    case "avatarRead":
+      guard let path = session.account.image else { return "" }
+      let prefix = "/api/profile/avatar/"
+      guard path.hasPrefix(prefix), UUID(uuidString: String(path.dropFirst(prefix.count))) != nil else { throw invalid }
+      let (bytes, status) = try await store.api.raw(path, token: session.token)
+      guard store.session?.token == session.token else { throw CancellationError() }
+      guard status == 200, bytes.count <= 1_048_576 else { throw invalid }
+      return "data:image/png;base64," + bytes.base64EncodedString()
+    case "avatarSave", "avatarRemove":
+      let profile: Account
+      if operation == "avatarSave" {
+        guard value.utf8.count <= 1_398_104, let bytes = Data(base64Encoded: value), bytes.count <= 1_048_576,
+          let image = CGImageSourceCreateWithData(bytes as CFData, nil),
+          CGImageSourceGetType(image) as String? == UTType.png.identifier,
+          let info = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
+          let width = info[kCGImagePropertyPixelWidth] as? Int, (1...1024).contains(width),
+          info[kCGImagePropertyPixelHeight] as? Int == width, CGImageSourceGetStatus(image) == .statusComplete
+        else { throw APIError(status: 400, message: "请选择有效的正方形 PNG 头像") }
+        let (response, status) = try await store.api.raw("/api/profile/avatar", method: "POST", token: session.token,
+          body: bytes, contentType: "image/png")
+        let result = try JSONDecoder().decode(APIEnvelope<Account>.self, from: response)
+        guard status == 200, let saved = result.data else { throw APIError(status: status, message: result.error ?? "头像上传失败") }
+        profile = saved
+      } else {
+        profile = try await store.api.request("/api/profile/avatar", method: "DELETE", token: session.token)
+      }
+      guard store.session?.token == session.token, profile.id == session.account.id else { throw CancellationError() }
+      try store.applyProfile(profile, token: session.token)
     case "name":
       let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !name.isEmpty, name.count <= 40 else { throw invalid }
@@ -176,7 +206,7 @@ struct ReaderServices {
     default: throw invalid
     }
     let account = try current().account
-    return ["name": account.name, "email": account.email, "sort": store.articleSortOrder,
+    return ["hasAvatar": account.image != nil, "name": account.name, "email": account.email, "sort": store.articleSortOrder,
       "appearance": UserDefaults.standard.string(forKey: "appearance") ?? "system",
       "language": store.language, "days": store.articleRetentionDays] as [String: Any]
   }

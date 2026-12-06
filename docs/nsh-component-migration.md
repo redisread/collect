@@ -17,7 +17,7 @@ Collect 的 Web、iPhone 和 Android 构建均使用 NSH 0.8.1 运行时。常�
 
 ## 按 Collect 界面选择组件
 
-最初的只读对照中，`Action` 是可点击的 `View`，`Choice` 手动展开滚动选项，Web 索引用 `Scroll` 加 `Each`。撰写本文时，本工作树已经采用下表中的多项迁移。表内的仓库链接指向当前实现，官方链接用于核对组件契约。
+迁移前，`Action` 是可点击的 `View`，`Choice` 手动展开滚动选项，Web 索引用 `Scroll` 加 `Each`。下表将 Collect 的界面与对应的 SDK 组件、官方用法和仓库实现放在一起，便于按界面查找。
 
 | 界面 | NSH 提供的行为 | Collect 的接入点与取舍 |
 |---|---|---|
@@ -27,7 +27,7 @@ Collect 的 Web、iPhone 和 Android 构建均使用 NSH 0.8.1 运行时。常�
 | 资料库目录、文件夹 | `Collapsible` 接受受控 `open`，触发器由应用提供。`Accordion` 管理成组展开项。`Tree` 另有虚拟化、选中项、方向键与按首字母定位。[Collapsible](https://nsh.dev/elements/collapsible) · [Tree 键盘规则](https://nsh.dev/elements/tree#keyboard) · [Accordion](https://nsh.dev/elements/accordion) | 当前文件夹用 `Collapsible`，展开订阅源和“查看文件夹”筛选各有独立按钮。保留这个区分，用户就能浏览目录而不切换范围。[资料库](../apps/client/Library.tsx) · [目录控件](../apps/client/LibraryControl.tsx) |
 | 文章索引与行 | `List` 从 `nsh` 导入，按视口创建和回收单元格，支持稳定键、可见项通知和按索引滚动。行内容与手势由应用定义。[列表与回收](https://nsh.dev/docs/lists) | 当前 Web 索引以文章 ID 为键并可调用 `scrollToIndex`。`ArticleRow` 保留行焦点、当前文章语义，以及左滑已读、右滑收藏。加载更多作为列表尾部操作。[索引](../apps/client/Library.tsx) · [文章行](../apps/client/ArticleRow.tsx) |
 | 正文、标注、外链、头像 | `TextView` 解析 Markdown、受支持的 HTML 或文档块，并提供选区和 `plainText`。`Link` 支持系统打开，也可用 `openWith="app"` 和 `onOpen` 交给应用路由。`Avatar` 管理图片加载和回退。[TextView](https://nsh.dev/elements/text-view) · [Link](https://nsh.dev/elements/link) · [Avatar](https://nsh.dev/elements/avatar) | 保留现有选区解析和标注定位。当前共享头像裁剪使用 `Picker`、`Image`、`Slider` 和 `OffscreenCanvas` 生成 PNG；交互式网页才需要评估 `WebView`。[正文](../apps/client/ArticleDocument.tsx) · [标注偏移](../apps/client/marks.ts) · [头像裁剪](../apps/client/AvatarCrop.tsx) |
-| 次要命令、弹层与反馈 | `Menu` / `Submenu` 适合命令，`Popover` 适合锚定的小表单，`Sheet` 适合边缘面板，`Dialog` 承载流程。`AlertDialog.show()` 返回操作 ID。`ToastManager`、`ToastStack` 和 `Toast` 管理短时反馈。[Menu](https://nsh.dev/elements/menu) · [Popover](https://nsh.dev/elements/popover) · [Sheet](https://nsh.dev/elements/sheet) · [Dialog](https://nsh.dev/elements/dialog) · [AlertDialog](https://nsh.dev/elements/alert-dialog) · [Toast](https://nsh.dev/elements/toast) | 订阅删除已有确认框。若将“更多选项”从展开的工具栏改成菜单，应同时验证焦点返回、Escape、Android 返回和窄屏呈现。图标的中文名称应始终可被读屏读取。[订阅确认](../apps/client/Subscriptions.tsx) · [资料库工具栏](../apps/client/Library.tsx) · [无障碍指南](https://nsh.dev/docs/accessibility) |
+| 次要命令、弹层与反馈 | `Menu` / `Submenu` 适合命令，`Popover` 适合锚定的小表单，`Sheet` 适合边缘面板，`Dialog` 承载流程。`AlertDialog.show()` 返回操作 ID。`ToastManager`、`ToastStack` 和 `Toast` 管理短时反馈。[Menu](https://nsh.dev/elements/menu) · [Popover](https://nsh.dev/elements/popover) · [Sheet](https://nsh.dev/elements/sheet) · [Dialog](https://nsh.dev/elements/dialog) · [AlertDialog](https://nsh.dev/elements/alert-dialog) · [Toast](https://nsh.dev/elements/toast) | 订阅删除使用确认框。Web 文章行使用 `ContextMenu` 和 `MenuItem`。右键、Shift+F10 或触屏上的「⋯」均可调出已读、收藏、稍后读及打开原文。关闭菜单后焦点回到原文章行。「打开原文」在用户选中时才查询地址，浏览列表时不会批量读取正文。[文章行菜单](../apps/client/ArticleRow.tsx) · [订阅确认](../apps/client/Subscriptions.tsx) · [资料库工具栏](../apps/client/Library.tsx) · [无障碍指南](https://nsh.dev/docs/accessibility) |
 | 双栏、三栏和详情导航 | `ResizablePanelGroup` / `ResizablePanel` 提供可拖动的布局边界。`SplitView` 的每一栏拥有自己的 `NavStack`，窄屏还会改变返回行为。[可调节面板](https://nsh.dev/elements/resizable) · [SplitView](https://nsh.dev/elements/split-view) · [导航](https://nsh.dev/docs/navigation) | 当前 Web 资料库已使用可调节面板，并以 900 点切换布局。若只需调整列表或正文宽度，可以继续使用现有路由。需要每栏独立推入页面时，再引入分栏导航栈。[资料库布局](../apps/client/Library.tsx) · [现有路由逻辑](../apps/client/navigation.ts) |
 
 `Command`、`Table` / `DataTable`、`Progress`、`Pagination`、`Scrollbar`、`Carousel`、`ColorPicker`、`EmojiPicker`、`DockArea`、`Editor`、`RichEditor`、`DiffView` 和 `Terminal` 也在官方目录中。做命令搜索可从 `Command` 开始；阅读静态文章已有 `TextView`。`Field`、`Badge`、`Surface`、空状态等属于应用设计层。基础组件通常需要提供视觉样式，`TextView` 自带阅读排版，系统确认框则采用各平台的呈现方式。[完整目录](https://nsh.dev/elements) · [设计指南](https://nsh.dev/docs/design-guides) · [Command](https://nsh.dev/elements/command)
@@ -83,8 +83,9 @@ async function confirmRemoval(remove: () => Promise<void>) {
 | 场景 | 具体边界 |
 |---|---|
 | 跨平台的系统控件 | 普通文字输入、选择文件、标准确认优先走 `Input`、`Picker.pickFiles` 和 `AlertDialog`。已有能力即可让运行时选择系统呈现，无须为每个表单添加桥接方法。文件选择取消返回 `[]`；启用能力限制时缺少 `picker` 会拒绝调用；超出 `maxSize` 的结果可能没有 `file`。Collect 的 OPML 流程分别处理这些结果中的取消与超限。[文件选择器](https://nsh.dev/modules/nsh#pickerpickfiles) · [能力声明](https://nsh.dev/docs/sandbox-and-capabilities) · [OPML 实现](../apps/client/Opml.tsx) |
-| iPhone 系统分享、外链和系统面板 | 分享文章时，TSX 传文章 ID，宿主检查所属账号与 URL 后呈现 `UIActivityViewController`。打开原文交给 `UIApplication`。文件与头像系统面板已由 SwiftUI sheet 呈现；涉及文件访问、系统选择器或呈现控制器时，沿用这些宿主入口。共享设置表单、筛选与选区继续放在 TSX 层。[iPhone 宿主实现](../mobile/Collect/App/NshReaderScreen.swift) · [桥接能力声明](../apps/iphone/nsh.json) · [NSH 嵌入指南](https://nsh.dev/docs/embedding) |
+| iPhone 系统分享、外链和系统面板 | 分享文章时，TSX 传文章 ID，宿主检查所属账号与 URL 后呈现 `UIActivityViewController`。打开原文交给 `UIApplication`。OPML 的导入和导出使用系统文件面板。更换头像时，`Picker.pickImages` 打开系统照片选择器，返回后由 NSH 显示预览、裁剪滑块、保存及取消按钮。头像读写由宿主按当前账号处理。[iPhone 头像编辑](../apps/iphone/PhotoAvatar.tsx) · [iPhone 宿主实现](../mobile/Collect/App/NshReaderScreen.swift) · [桥接能力声明](../apps/iphone/nsh.json) · [NSH 嵌入指南](https://nsh.dev/docs/embedding) |
 | Android 外部浏览器与系统返回 | TSX 通过 `openLink` 请求打开网页；Activity 校验协议和主机后发出 `ACTION_VIEW`。系统返回先交给 `NshView.handleBack()`，运行时未消费才退出宿主。共享控件关闭弹层时，应避免同一次返回又退出阅读器。[Android 宿主](../android/app/src/main/java/com/jiahongw/collect/MainActivity.java) · [Android 入口](../apps/android/App.tsx) · [移动模块](https://nsh.dev/modules/nsh-mobile) |
+| PWA 安装、更新与离线 | 浏览器入口在 NSH 启动前捕获可安装事件，NSH `Button` 接受用户操作，宿主在该次点击内调用安装提示。新版服务工作线程就绪时，用户可以刷新或延后。iOS 浏览器以可被读屏播报的文字提示如何添加到主屏幕。应用无法启动时，由服务工作线程返回独立的离线页。[NSH 控件](../apps/client/PwaControls.tsx) · [浏览器宿主](../apps/client/web/pwa.js) · [离线页](../frontend/public/offline.html) |
 | 浏览器、桌面与嵌入网页 | Web 端的系统式确认框在页面里绘制。Web、Windows 和 Linux 均不支持 `WebView.evaluate`；分享面板也有平台差异。需要与嵌入页交换数据时，按具体后端核对消息接口与来源授权。桌面系统菜单和移动系统 `TabBar` 应只出现在可提供它们的宿主，网页内分区可用 `Tabs`。[平台能力矩阵](https://nsh.dev/docs/platforms#calls-a-platform-does-not-support) · [Web 后端](https://nsh.dev/docs/web) · [WebView 通信](https://nsh.dev/elements/web-view) |
 
 ## 最容易破坏的交互与验收方法
@@ -103,8 +104,8 @@ async function confirmRemoval(remove: () => Promise<void>) {
 | 手机文章列表 | 迁移前 | 迁移后 |
 |---|---:|---:|
 | 首批 30 篇：已挂载的文章按钮 | 30 | 30 |
-| 首批 30 篇：整个应用的 DOM 元素 | 216 | 289 |
+| 首批 30 篇：整个应用的 DOM 元素 | 216 | 442 |
 | 共 300 篇：已挂载的文章按钮 | 300 | 31 |
-| 共 300 篇：整个应用的 DOM 元素 | 1,833 | 294 |
+| 共 300 篇：整个应用的 DOM 元素 | 1,833 | 452 |
 
 首屏只有一页时，新控件没有减少节点；加载十页后，不必为每篇离屏文章保留按钮。手机上未打开的订阅目录也不再创建整棵控件树。回归用例验证了十页的请求顺序及挂载上限，不锁死某个浏览器版本的精确节点数。另以 320、390、1440px 在浅色和深色中打开正文再返回，检查水平溢出、范围和控制台错误。命令与 fixture 见 [浏览器回归用例](../frontend/scripts/library.browser.mjs)；PWA 安装、延后更新、重载和离线页另见 [PWA 用例](../frontend/scripts/pwa.browser.mjs)。
