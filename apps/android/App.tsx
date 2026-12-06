@@ -101,7 +101,7 @@ function App() {
     if (updated.removed) {
       rows.set(rows().filter(item => item.id !== updated.id));
       if (current()?.id === updated.id) current.set(null);
-      message.set("文章已删除，收藏未同步");
+      message.set("文章已删除，已从列表移除");
       return;
     }
     if (updated.conflict) message.set("文章已在其他设备修改，保留服务端收藏状态");
@@ -110,7 +110,11 @@ function App() {
   }
 
   async function sync() {
-    const result = await call<{rows: Row[]; pending: boolean; progressPending?: boolean; progress?: Row[]}>("sync");
+    const result = await call<{rows: Row[]; pending: boolean; progressPending?: boolean; progress?: Row[]; syncConfirmed?: boolean}>("sync");
+    if (result.syncConfirmed) {
+      offlinePage.set(false);
+      message.set("");
+    }
     result.rows.forEach(updateRow);
     pending.set(result.pending);
     result.progress?.forEach(updateRow);
@@ -190,7 +194,7 @@ function App() {
           queued = undefined;
           const row = await call<Row>("progress", {id: article.id, value: nextValue});
           percent.set(row.readingProgress ?? nextValue);
-          props.onProgress({...article, ...row});
+          props.onProgress(row);
           progressPending.set(!!row.progressPending);
         }
       } catch (error) {
