@@ -1,4 +1,4 @@
-import { cleanup, host, mount, signal, Scroll, Text, View } from "nsh";
+import { cleanup, host, mount, signal, Scroll, Text, View, type ScrollRef } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import { Input, TextView } from "nsh/base";
 import { ArticleRow } from "../client/ArticleRow";
@@ -9,8 +9,8 @@ import { Action } from "../client/Action";
 import { foreground, inputColors } from "../client/appearance";
 import type { Article } from "../client/api";
 
-type Row = Article & { starVersion: number; readVersion: number; offline?: boolean; pending?: boolean; removed?: boolean; conflict?: boolean };
-type Page = { articles: Row[]; next: string | null; offline?: boolean; pending: boolean };
+type Row = Article & { starVersion: number; readVersion: number; offline?: boolean; pending?: boolean; progressPending?: boolean; removed?: boolean; conflict?: boolean };
+type Page = { articles: Row[]; next: string | null; offline?: boolean; pending: boolean; progressPending?: boolean };
 
 async function call<T>(name: string, args = {}): Promise<T> {
   return JSON.parse(await host.call<string>(name, args));
@@ -29,10 +29,11 @@ function App() {
   const next = signal<string | null>(null);
 
   const pending = signal(false);
+  const progressPending = signal(false);
   const offlinePage = signal(false);
   let replaying = false;
   const retry = setInterval(() => {
-    if (pending() && signedIn() && !busy() && !replaying) {
+    if ((pending() || progressPending()) && signedIn() && !busy() && !replaying) {
       replaying = true;
       void sync().catch(async error => {
         if (!(await call<{signedIn: boolean}>("session")).signedIn) reset();
@@ -59,6 +60,7 @@ function App() {
     signedIn.set(false);
     current.set(null);
     pending.set(false);
+    progressPending.set(false);
     offlinePage.set(false);
     rows.set([]);
     next.set(null);
@@ -83,7 +85,8 @@ function App() {
     next.set(page.next);
     offlinePage.set(!!page.offline);
     pending.set(page.pending);
-    if (page.pending && !page.offline) await sync();
+    progressPending.set(!!page.progressPending);
+    if ((page.pending || page.progressPending) && !page.offline) await sync();
   }
 
   async function change(row: Row, field: "isRead" | "isStarred") {
@@ -107,9 +110,11 @@ function App() {
   }
 
   async function sync() {
-    const result = await call<{rows: Row[]; pending: boolean}>("sync");
+    const result = await call<{rows: Row[]; pending: boolean; progressPending?: boolean; progress?: Row[]}>("sync");
     result.rows.forEach(updateRow);
     pending.set(result.pending);
+    result.progress?.forEach(updateRow);
+    progressPending.set(!!result.progressPending);
   }
 
   void run(async () => {
@@ -160,9 +165,68 @@ function App() {
         <Action label="返回列表" onPress={() => { if (!busy()) current.set(null); }}/>
         <Action label={current()?.isStarred ? "取消收藏" : "收藏"} onPress={() => void run(() => change(current()!, "isStarred"))}/>
       </View>
-      <Scroll style={{flex: 1}}><Text style={{fontSize: 26, fontWeight: "bold", color: foreground()}}>{current()?.title}</Text>
-        <TextView selectable onLinkPress={({url}) => void run(async () => { await host.call("openLink", {url}); })} styles={{root: {color: foreground()}}} document={TextView.parseHtml(current()?.content || "")}/></Scroll>
+      <Reader article={current()!} onProgress={row => updateRow(row)} />
     </If>
   </View>;
+
+  function Reader(props: {article: Row; onProgress: (row: Row) => void}) {
+    const article = props.article;
+    const percent = signal(article.readingProgress ?? 0);
+    let scroller: ScrollRef | undefined;
+    let viewport = 0;
+    let content = 0;
+    let restoredRange = -1;
+    let expectedOffset: number | undefined;
+    let writing = false;
+    let queued: number | undefined;
+    async function persist(value: number) {
+      queued = value;
+      progressPending.set(true);
+      if (writing) return;
+      writing = true;
+      try {
+        while (queued !== undefined) {
+          const nextValue = queued;
+          queued = undefined;
+          const row = await call<Row>("progress", {id: article.id, value: nextValue});
+          percent.set(row.readingProgress ?? nextValue);
+          props.onProgress({...article, ...row});
+          progressPending.set(!!row.progressPending);
+        }
+      } catch (error) {
+        message.set(error instanceof Error ? error.message : "阅读进度保存失败");
+      } finally { writing = false; }
+    }
+    function restore() {
+      if (!scroller || !viewport || !content) return;
+      const range = Math.max(0, content - viewport);
+      if (restoredRange === range) return;
+      restoredRange = range;
+      expectedOffset = range * percent() / 100;
+      scroller.scrollTo({y: expectedOffset, animated: false});
+    }
+    return <Scroll style={{flex: 1}} ref={ref => { scroller = ref; restoredRange = -1; restore(); }}
+      onLayout={({bounds}) => {viewport = bounds.size.height; restore();}}
+      onScrollDragStart={() => {expectedOffset = undefined;}}
+      onScroll={event => {
+        const range = event.contentSize.height - event.size.height;
+        if (range <= 0 || Math.abs(range - restoredRange) > 2) return;
+        if (expectedOffset !== undefined) {
+          if (Math.abs(event.offset.y - expectedOffset) > 2 && percent() !== 0) return;
+          expectedOffset = undefined;
+        }
+        const value = Math.max(0, Math.min(100, Math.round(event.offset.y * 100 / range)));
+        if (value === percent()) return;
+        percent.set(value);
+        void persist(value);
+      }}>
+      <View style={{gap: 16}} onLayout={({bounds}) => {content = bounds.size.height; restore();}}>
+        <Text style={{fontSize: 26, fontWeight: "bold", color: foreground()}}>{article.title}</Text>
+        <Text style={{color: foreground()}}>{percent()}%</Text>
+        <TextView selectable onLinkPress={({url}) => void run(async () => { await host.call("openLink", {url}); })}
+          styles={{root: {color: foreground()}}} document={TextView.parseHtml(article.content || "")}/>
+      </View>
+    </Scroll>;
+  }
 }
 mount(App);

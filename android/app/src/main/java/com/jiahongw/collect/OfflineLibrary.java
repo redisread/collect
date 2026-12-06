@@ -27,6 +27,7 @@ final class OfflineLibrary implements AutoCloseable {
         db.execSQL("CREATE TABLE IF NOT EXISTS favorite_conflicts(feed_id TEXT PRIMARY KEY)");
         db.execSQL("CREATE TABLE IF NOT EXISTS unsubscribe_checks(id TEXT PRIMARY KEY)");
         db.execSQL("CREATE TABLE IF NOT EXISTS favorites(id TEXT PRIMARY KEY, value INTEGER NOT NULL, version INTEGER NOT NULL)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS reading_progress(id TEXT PRIMARY KEY, value INTEGER NOT NULL, revision INTEGER NOT NULL)");
     }
 
     @Override public void close() { db.close(); }
@@ -36,6 +37,7 @@ final class OfflineLibrary implements AutoCloseable {
         try {
             db.delete("documents", null, null);
             db.delete("favorites", null, null);
+            db.delete("reading_progress", null, null);
             db.delete("unsubscribe_checks", null, null);
             db.delete("favorite_conflicts", null, null);
             db.setTransactionSuccessful();
@@ -84,7 +86,43 @@ final class OfflineLibrary implements AutoCloseable {
     JSONObject overlay(JSONObject item) throws JSONException {
         JSONObject edit = favorite(item.getString("id"));
         if (edit != null) item.put("isStarred", edit.getBoolean("value"));
+        return overlayProgress(item);
+    }
+
+    private JSONObject overlayProgress(JSONObject item) throws JSONException {
+        Progress progress = progress(item.getString("id"));
+        if (progress != null) item.put("readingProgress", progress.value).put("progressPending", true);
         return item;
+    }
+
+    static final class Progress { final int value; final long revision; Progress(int value, long revision) { this.value = value; this.revision = revision; } }
+    Progress progress(String id) {
+        try (Cursor c = db.rawQuery("SELECT value,revision FROM reading_progress WHERE id=?", new String[]{id})) {
+            return c.moveToFirst() ? new Progress(c.getInt(0), c.getLong(1)) : null;
+        }
+    }
+    Progress enqueueProgress(String id, int value) {
+        db.execSQL("INSERT INTO reading_progress(id,value,revision) VALUES(?,?,1) ON CONFLICT(id) DO UPDATE SET value=excluded.value,revision=reading_progress.revision+1", new Object[]{id, value});
+        return progress(id);
+    }
+    List<String> pendingProgress() { return ids("SELECT id FROM reading_progress ORDER BY rowid"); }
+    void reconcileProgress(String id, long revision, JSONObject row) throws JSONException {
+        db.beginTransaction();
+        try {
+            if (row != null) {
+                for (String cursor : ids("SELECT id FROM documents WHERE kind='page'")) {
+                    JSONObject page = read("page", cursor); JSONArray articles = page.getJSONArray("articles");
+                    for (int i = 0; i < articles.length(); i++) if (articles.getJSONObject(i).getString("id").equals(id)) {
+                        articles.getJSONObject(i).put("readingProgress", row.optInt("readingProgress"));
+                        save("page", cursor, page); break;
+                    }
+                }
+                JSONObject body = read("article", id);
+                if (body != null) { body.put("readingProgress", row.optInt("readingProgress")); save("article", id, body); }
+            }
+            db.delete("reading_progress", "id=? AND revision=?", new String[]{id, Long.toString(revision)});
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
     }
 
     // Online cursors may point at evicted pages. Rebuild a keyset over the rows
@@ -132,7 +170,10 @@ final class OfflineLibrary implements AutoCloseable {
             Boolean value = edits.get(article.getString("id"));
             if (value != null) article.put("isStarred", value);
         }
-        return page.put("pending", !edits.isEmpty());
+        for (int i = 0; i < articles.length(); i++) {
+            overlayProgress(articles.getJSONObject(i));
+        }
+        return page.put("pending", !edits.isEmpty()).put("progressPending", !pendingProgress().isEmpty());
     }
 
     // Commit the authoritative state and clear the pending intent together.
