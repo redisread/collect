@@ -41,7 +41,7 @@ export const translations = {
 
 export async function translateArticle(
   articleId: string,
-  content: string,
+  source: string | (() => Promise<string>),
   alive: () => boolean,
   progress: (done: number, total: number) => void,
   onDefaultFailure: (account: string, language: string) => void,
@@ -53,6 +53,8 @@ export async function translateArticle(
   if (!alive()) return null;
   const cached = cache?.outputs.get(targetLang);
   if (cached) return cached;
+  const content = typeof source === "string" ? source : await source();
+  if (!alive()) return null;
   const providers = await translations.providers(account);
   const profile = providers.profiles.find((p) => p.id === providers.activeProfileId);
   if (!alive()) return null;

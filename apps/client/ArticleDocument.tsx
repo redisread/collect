@@ -122,11 +122,11 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
     const request = new AbortController();
     controller = request;
     const current = () => alive && !request.signal.aborted;
-    try {
-      if (!translation() && !props.article.content && !props.article.contentText && !extracted() && !summary && !browser && !props.services) {
+    async function sourceHtml() {
+      if (!props.article.content && !props.article.contentText && !extracted() && !summary) {
         try {
           const item = await api.extract(articleId);
-          if (!current()) return;
+          if (!current()) return "";
           if (!item.content) throw new Error("未提取到正文");
           extracted.set(item.content); summaryAllowed.set(false);
         } catch (error) {
@@ -134,6 +134,9 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
           throw error;
         }
       }
+      return html();
+    }
+    try {
       let result: Output | null;
       const retry = fallback();
       if (props.services) { result = await props.services.translate(articleId); }
@@ -144,7 +147,7 @@ export function ArticleDocument(props: { browserTranslate?: typeof translateInBr
         await data("translations/history","POST",{articleId,targetLang:retry.language,sourceLang:value.detectedLang},false,retry.account);
       } else {
         fallback.set(null);
-        result = await translateArticle(articleId, html(), current, (done,total) => progress.set(done + "/" + total),
+        result = await translateArticle(articleId, sourceHtml, current, (done,total) => progress.set(done + "/" + total),
           (account,language) => fallback.set({account,language}), owner ? { owner, outputs } : undefined);
       }
       if (!current() || !result) return;

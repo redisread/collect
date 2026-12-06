@@ -419,6 +419,43 @@ regression('Settings preserves translated reading and reuses completed languages
   assert.deepEqual(writes, ['reader-a/a1/en', 'reader-a/a1/fr', 'reader-b/a1/en', 'reader-b/a1/fr', 'reader-b/a2/fr']);
 });
 
+regression('without an article body, cached targets skip extraction and fresh targets translate the full extracted text', async t => {
+  const { page, button } = await library(t, 390);
+  let language = 'en', extracts = 0;
+  const translations = [];
+  const reply = (route, data) => route.fulfill({ json: { success: true, data } });
+  const summary = 'Summary only', full = '<p>Full source from the publisher</p>';
+  await page.route(`${origin}/api/articles/a1`, r => reply(r, { ...articles[0], userId: 'reader-a', isRead: true, summary }));
+  await page.route(`${origin}/api/profile`, r => reply(r, { id: 'reader-a', name: 'Reader' }));
+  await page.route(`${origin}/api/settings`, r => reply(r, { articleSortOrder: 'desc', articleRetentionDays: 30, translationTargetLanguage: language }));
+  await page.route(`${origin}/api/ai-profiles`, r => reply(r, { profiles: [] }));
+  await page.route(`${origin}/api/articles/a1/extract`, r => { extracts++; return reply(r, { content: full }); });
+  await page.route(`${origin}/api/translate`, r => {
+    const { targetLang, content } = r.request().postDataJSON();
+    translations.push([targetLang, content]);
+    return reply(r, { targetLang, bilingualHtml: `<p>Both ${targetLang}</p>`, translatedHtml: `<p>${targetLang}</p>` });
+  });
+  const waitText = label => page.getByLabel(label, { exact: true }).first().waitFor();
+  await button(title).tap();
+  await waitText(summary);
+  await page.keyboard.press('t');
+  await waitText('Both en');
+  for (const target of ['en', 'fr']) {
+    await button('设置').tap();
+    await page.getByRole('tab', { name: '阅读设置' }).waitFor();
+    language = target;
+    await page.goBack();
+    await waitText('Both en');
+    await page.keyboard.press('t');
+    await waitText(summary); // The new detail still contains no full text.
+    await page.keyboard.press('t');
+    await waitText(`Both ${target}`);
+    const expected = target === 'en' ? ['en'] : ['en', 'fr'];
+    assert.equal(extracts, expected.length);
+    assert.deepEqual(translations, expected.map(lang => [lang, full]));
+  }
+});
+
 regression('ten pages on a phone do not keep every loaded article mounted', async t => {
   const { page, button } = await library(t, 390);
   const rows = Array.from({ length: 300 }, (_, i) => ({ ...articles[0], id: `issue-${i}`, title: `虚拟列表示例 ${i + 1}` }));
