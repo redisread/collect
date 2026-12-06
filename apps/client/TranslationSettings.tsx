@@ -71,6 +71,13 @@ export function TranslationSettings(props: { historyOnly?: boolean; account: str
     kind.set(profile?.kind ?? "openai-compatible");
     form.set(true);
   }
+  function addGlm() {
+    if (busy()) return;
+    edit();
+    name.set("智谱 GLM");
+    url.set("https://open.bigmodel.cn/api/paas/v4");
+    model.set("glm-5.3");
+  }
   function save() {
     return run(async () => {
       const old = editing();
@@ -142,7 +149,10 @@ export function TranslationSettings(props: { historyOnly?: boolean; account: str
           }
         />
         <If when={!form()}>
-          <Action label="添加翻译服务" onPress={() => edit()} />
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            <Action disabled={busy()} label="添加翻译服务" onPress={() => edit()} />
+            <Action disabled={busy()} label="GLM 快速配置" onPress={addGlm} />
+          </View>
           <Each of={profiles()} key={(p) => p.id}>
             {(p) => (
               <View style={{ gap: 4 }}>

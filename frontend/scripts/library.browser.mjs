@@ -116,10 +116,11 @@ regression('folder disclosure is independent of filtering and survives reader an
 regression('bookmark survives reload, search narrows the list, browser Back restores it', async t => {
   const { page, button } = await library(t);
   await button(title).click();
-  await button('收藏').click();
-  await button('取消收藏').waitFor();
+  await page.getByRole('button', { name: '收藏', exact: true, pressed: false }).click();
+  const bookmarked = page.getByRole('button', { name: '收藏', exact: true, pressed: true });
+  await bookmarked.waitFor();
   await page.reload();
-  await button('取消收藏').waitFor();
+  await bookmarked.waitFor();
   await button('返回列表').click();
   await button('我的收藏').click();
   await button(`★ ${title}`).waitFor();
@@ -181,7 +182,7 @@ regression('J and 下一篇 keep the current article row visible down a long lis
     else if (i) await button('下一篇').click();
     const row = button(`${article.isStarred ? '★ ' : ''}${article.title}，当前文章`);
     await row.waitFor();
-    await button('收藏').or(button('取消收藏')).waitFor();
+    await page.getByRole('button', { name: '收藏', exact: true, pressed: article.isStarred }).waitFor();
     // Playwright visibility alone includes rows outside a nested scrollport.
     const ratio = await row.evaluate(el => new Promise(resolve => {
       const observer = new IntersectionObserver(([entry]) => { observer.disconnect(); resolve(entry.intersectionRatio); });
@@ -189,6 +190,72 @@ regression('J and 下一篇 keep the current article row visible down a long lis
     }));
     assert.ok(ratio >= 0.99, `Article ${article.id} is only ${Math.round(ratio * 100)}% visible`);
   }
+});
+
+regression('desktop row menu works without opening or marking the article read', async t => {
+  const { page, button, calls } = await library(t);
+  const row = button(title), item = name => page.getByRole('menuitem', { name, exact: true });
+  const writes = [], lookups = [];
+  let acknowledge;
+  const saved = new Promise(resolve => { acknowledge = resolve; });
+  await page.route(`${origin}/api/articles/a1`, async route => {
+    const patch = route.request().postDataJSON();
+    writes.push(patch);
+    await saved;
+    return route.fulfill({ json: { success: true, data: { ...articles[0], ...patch } } });
+  });
+  await page.route(`${origin}/api/native/articles/**`, route => {
+    lookups.push(route.request().url());
+    return route.fulfill({ json: { success: true, data: { url: `${origin}/sample/a1` } } });
+  });
+  const location = page.url();
+  await row.click({ button: 'right' });
+  await item('标为已读').waitFor();
+  await item('收藏').waitFor();
+  await item('加入稍后读').click();
+  await item('加入稍后读').waitFor({ state: 'hidden' });
+  await row.press('Shift+F10');
+  await item('加入稍后读').waitFor();
+  acknowledge(); // The open menu follows the write, without losing its article or focus.
+  await item('移出稍后读').waitFor();
+  await page.keyboard.press('Escape');
+  await item('打开原文').waitFor({ state: 'hidden' });
+  assert.ok(await row.evaluate(el => el === document.activeElement));
+  assert.deepEqual(lookups, []);
+  await row.press('Shift+F10');
+  await page.evaluate(() => { window.savedOpen = window.open; window.open = () => null; });
+  await item('打开原文').click();
+  const link = page.getByRole('link', { name: '前往原文' });
+  await link.waitFor();
+  assert.deepEqual(lookups, [`${origin}/api/native/articles/a1`]);
+  await page.evaluate(() => { window.open = window.savedOpen; });
+  await page.context().route(`${origin}/sample/a1`, route => route.fulfill({ contentType: 'text/html', body: 'Original' }));
+  const [popup] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+  await popup.waitForURL(`${origin}/sample/a1`);
+  await popup.close();
+  assert.equal(page.url(), location);
+  assert.deepEqual(writes, [{ isReadLater: true }]);
+  neverOpened(calls);
+});
+
+regression('touch row menu leaves reader closed and empty unread recovery keeps the folder', async t => {
+  const { page, button, calls } = await library(t, 320);
+  await button(`文章操作：${title}`).tap();
+  await page.getByRole('menuitem', { name: '打开原文' }).waitFor();
+  await page.getByRole('menuitem', { name: '收藏', exact: true }).tap();
+  await button(`★ ${title}`).waitFor();
+  assert.ok(!calls.includes('GET /api/articles/a1'));
+  await page.route(`${origin}/api/articles?*`, route => {
+    const q = new URL(route.request().url()).searchParams;
+    assert.equal(q.get('folderId'), 'g0');
+    const rows = q.get('filter') === 'unread' ? [] : [articles[1]];
+    return route.fulfill({ json: { success: true, data: { articles: rows, total: rows.length } } });
+  });
+  await page.goto(`${origin}/#folder=g0&status=unread`);
+  await button('显示全部').tap();
+  await button(second).waitFor();
+  assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).toString(), 'folder=g0');
+  assert.equal(await button('显示全部').count(), 0);
 });
 
 // The NSH root clips overflow. Document scrollWidth alone misses truncated controls.
@@ -233,6 +300,25 @@ for (const width of [320, 390]) {
     assert.deepEqual(clipped, {}, `Clipped at ${width}px: ${JSON.stringify(clipped)}`);
   });
 }
+
+regression('phone settings can be reached directly and Back preserves the originating article', async t => {
+  const { page, button } = await library(t, 320);
+  await page.route(`${origin}/api/profile`, route => route.fulfill({ json: { success: true, data: { id: 'reader', name: 'Reader', email: 'reader@example.test' } } }));
+  await page.route(`${origin}/api/settings`, route => route.fulfill({ json: { success: true, data: { articleSortOrder: 'desc', articleRetentionDays: 30 } } }));
+  async function enter() {
+    await button('设置').tap();
+    await page.getByRole('tab', { name: '阅读设置' }).waitFor();
+    assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('manage'), 'settings');
+  }
+  await enter();
+  await page.goBack();
+  await button(title).tap();
+  await page.getByLabel(body, { exact: true }).first().waitFor();
+  await enter();
+  await button('返回阅读器').tap();
+  await page.getByLabel(body, { exact: true }).first().waitFor();
+  assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('article'), 'a1');
+});
 
 regression('ten pages on a phone do not keep every loaded article mounted', async t => {
   const { page, button } = await library(t, 390);

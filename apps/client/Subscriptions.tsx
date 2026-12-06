@@ -1,4 +1,4 @@
-import { accent, divider, foreground, inputColors, keyboardFocusRing, muted, selection } from "./appearance";
+import { accent, divider, foreground, inputColors, keyboardFocusRing, muted, paper, selection } from "./appearance";
 import { AlertDialog, type AlertDialogOptions, Checkbox, Input, Radio, RadioGroup, Switch } from "nsh/base";
 import { cleanup, Scroll, signal, Text, View } from "nsh";
 import { Action } from "./Action";
@@ -154,7 +154,7 @@ export function Subscriptions(props: { operations?: SubscriptionOperations; onBr
             <Switch accessibilityLabel={(feed().autoExtract ? "关闭" : "开启") + "全文提取 " + feed().title} checked={feed().autoExtract} disabled={busy()}
               style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8 }} focusVisibleStyle={keyboardFocusRing()}
               trackStyle={{ width: 34, height: 20, borderRadius: 10, padding: 2, backgroundColor: feed().autoExtract ? accent() : muted(), alignItems: feed().autoExtract ? "flex-end" : "flex-start" }}
-              thumbStyle={{ width: 16, height: 16, borderRadius: 8, backgroundColor: "#fff" }}
+              thumbStyle={{ width: 16, height: 16, borderRadius: 8, backgroundColor: paper() }}
               onChange={({ checked }) => run(() => service.updateFeed(feed().id, { autoExtract: checked }))}>
               <Text style={{ color: foreground() }}>全文提取</Text>
             </Switch>

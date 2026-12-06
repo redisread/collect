@@ -1,5 +1,6 @@
-import { cleanup, Scroll, signal, Text, UrlScheme, View } from "nsh";
+import { cleanup, Scroll, signal, Text, UrlScheme, View, windowSize } from "nsh";
 import { AlertDialog, Avatar, Input } from "nsh/base";
+import { Opml } from "./Opml";
 import { Action } from "./Action";
 import { AvatarCrop } from "./AvatarCrop";
 import { TranslationSettings } from "./TranslationSettings";
@@ -8,7 +9,7 @@ import { api, RequestError, type Preferences, type Profile } from "./api";
 import { appearance, foreground, inputColors, muted, saveAppearance } from "./appearance";
 
 export function Settings(props: { historyOnly?: boolean; onBack: () => void; onExpired: () => void }) {
-  const section = signal<"reading" | "profile" | "translation">("reading");
+  const section = signal<"reading" | "profile" | "translation" | "opml">("reading");
   const preferences = signal<Preferences | null>(null);
   const profile = signal<Profile | null>(null);
   const name = signal("");
@@ -68,20 +69,26 @@ export function Settings(props: { historyOnly?: boolean; onBack: () => void; onE
       }
     }, "头像已保存");
   }
+  const sidebar = () => !props.historyOnly && windowSize().width >= 720;
+  const tabs = (vertical: boolean) => <SectionTabs label="个人设置" value={section()} disabled={busy()} vertical={vertical}
+    items={[{ value: "profile", title: "个人资料" }, { value: "reading", title: "阅读设置" },
+      { value: "translation", title: "翻译设置与历史" }, { value: "opml", title: "订阅导入导出" }]}
+    onChange={value => { if (value !== "profile") { crop.set(false); png.set(null); } section.set(value); }} />;
   load();
-  return <View style={{ flex: 1, width: "100%", maxWidth: 680, alignSelf: "center", gap: 8 }}>
+  return <View style={{ flex: 1, width: "100%", maxWidth: sidebar() ? 920 : 680, alignSelf: "center", gap: 8 }}>
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
       <Text role="header" style={{ color: foreground(), fontWeight: "bold", fontSize: 24 }}>{props.historyOnly ? "翻译历史" : "个人设置"}</Text>
       <Action toolbar label="返回阅读器" onPress={() => { if (!busy()) props.onBack(); }} />
     </View>
     <If when={busy()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">正在处理…</Text></If>
     <If when={!!message()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">{message()}</Text></If>
-    <Scroll style={{ flex: 1 }}><View style={{ gap: 16, paddingBottom: 20 }}>
+    <View style={{ flex: 1, minHeight: 0, flexDirection: sidebar() ? "row" : "column", gap: sidebar() ? 28 : 8 }}>
+      <If when={!props.historyOnly && !!preferences() && !!profile()}>
+        <If when={sidebar()} else={tabs(false)}><View style={{ width: 164 }}>{tabs(true)}</View></If>
+      </If>
+      <Scroll style={{ flex: 1, minWidth: 0 }}><View style={{ gap: 16, paddingBottom: 20 }}>
       <If when={props.historyOnly && !!profile()}><TranslationSettings account={profile()!.id} historyOnly onExpired={props.onExpired} /></If>
       <If when={!props.historyOnly && !!preferences() && !!profile()}>
-        <SectionTabs label="个人设置" value={section()} disabled={busy()}
-          items={[{ value: "reading", title: "阅读设置" }, { value: "translation", title: "翻译设置与历史" }, { value: "profile", title: "个人资料" }]}
-          onChange={value => { if (value !== "profile") { crop.set(false); png.set(null); } section.set(value); }} />
         <If when={section() === "reading"}><Choice disabled={busy()} accessibilityLabel="外观" value={appearance()} items={[{value:"system",title:"跟随系统"},{value:"light",title:"浅色"},{value:"dark",title:"深色"}]}
           onChange={({value}) => { if (value === "system" || value === "light" || value === "dark") void run(() => saveAppearance(value)); }} />
         <Choice disabled={busy()} accessibilityLabel="文章排序" value={preferences()!.articleSortOrder} items={[{value:"desc",title:"最新发布优先"},{value:"asc",title:"最早发布优先"}]}
@@ -96,6 +103,7 @@ export function Settings(props: { historyOnly?: boolean; onBack: () => void; onE
         </View>
         <If when={days() !== preferences()!.articleRetentionDays}><Action primary label="保存期限" onPress={retain} /></If>
         </If>
+        <If when={section() === "opml"}><Opml onExpired={props.onExpired} /></If>
         <If when={section() === "translation"}><TranslationSettings account={profile()!.id} onExpired={props.onExpired} /></If>
         <If when={section() === "profile"}><Text style={{ color: foreground() }}>{profile()?.email}</Text>
         <Input accessibilityLabel="显示名称" value={name()} maxLength={40} readonly={busy()} onChange={({value}) => name.set(value)} style={{ height:44, padding:8, ...inputColors() }} />
@@ -109,6 +117,7 @@ export function Settings(props: { historyOnly?: boolean; onBack: () => void; onE
         </If></If>
       </If>
       <If when={!props.historyOnly || !profile()}><Action toolbar label="重新加载设置" onPress={load} /></If>
-    </View></Scroll>
+      </View></Scroll>
+    </View>
   </View>;
 }

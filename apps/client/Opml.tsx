@@ -6,7 +6,7 @@ import { Action } from "./Action";
 
 const labels = { preview: "待确认", running: "导入中", completed: "已完成", ready: "可新增", pending: "待处理", processing: "抓取中", imported: "已新增", skipped: "跳过", failed: "失败" };
 
-export function Opml(props: { onImported: () => void; onExpired: () => void }) {
+export function Opml(props: { onImported?: () => void; onExpired: () => void }) {
   const jobs = signal<ImportSummary[]>([]);
   const current = signal<ImportJob | null>(null);
   const error = signal("");
@@ -28,7 +28,7 @@ export function Opml(props: { onImported: () => void; onExpired: () => void }) {
       if (ticket !== generation || !job) return;
       current.set(job); retryId = job.id;
       jobs.update(rows => [job, ...rows.filter(row => row.id !== job.id)].slice(0, 20));
-      if (job.status === "completed") props.onImported();
+      if (job.status === "completed") props.onImported?.();
     } catch (cause) {
       if (ticket === generation && cause instanceof OpmlRequestError && cause.status === 401) props.onExpired();
       else if (ticket === generation) error.set(cause instanceof Error ? cause.message : "导入任务读取失败");

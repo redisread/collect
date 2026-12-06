@@ -6,7 +6,7 @@ export type RenderBody = (body: JSX.Element) => JSX.Element;
 import type { Article, Feed } from "./api";
 import { Action } from "./Action";
 
-export function Reader(props: { renderDocument: (renderBody: RenderBody) => JSX.Element; navigation?: { next?: () => void; toolsVisible: boolean; onToolsRef: (ref: ViewRef) => void; toggleTools: () => void }; immediateProgress?: boolean; compactToolbar?: boolean; article: Article; feed?: Feed; onAutoExtract:()=>void; onRef:(ref:ViewRef)=>void; onBack: () => void; onStar: () => void; onLater: () => void; onRead: () => void; onOriginal: () => void; onExtract: () => void; registerFlush: (flush: (() => void) | undefined) => void; onProgress: (id: string, value: number) => Promise<void> }) {
+export function Reader(props: { renderDocument: (renderBody: RenderBody) => JSX.Element; navigation?: { next?: () => void; settings?: () => void; toolsVisible: boolean; onToolsRef: (ref: ViewRef) => void; toggleTools: () => void }; immediateProgress?: boolean; compactToolbar?: boolean; article: Article; feed?: Feed; onAutoExtract:()=>void; onRef:(ref:ViewRef)=>void; onBack: () => void; onStar: () => void; onLater: () => void; onRead: () => void; onOriginal: () => void; onExtract: () => void; registerFlush: (flush: (() => void) | undefined) => void; onProgress: (id: string, value: number) => Promise<void> }) {
   const id = props.article.id;
   const percent = signal(props.article.readingProgress ?? 0);
   let scroller: ScrollRef | undefined;
@@ -47,15 +47,16 @@ export function Reader(props: { renderDocument: (renderBody: RenderBody) => JSX.
   cleanup(() => { void flush(); props.registerFlush(undefined); });
   const starLabel = () => props.article.isStarred ? "取消收藏" : "收藏";
   function toolbar() { return <View style={{ borderBottomWidth: props.navigation ? 1 : 0, borderBottomColor: divider() }}>
-    <View role="navigation" accessibilityLabel="文章导航" style={{ flexDirection: "row", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
+    <View role="navigation" accessibilityLabel="文章导航" style={{ flexDirection: "row", flexWrap: "wrap", gap: props.navigation?.settings ? 0 : 4, alignItems: "center" }}>
       <Action toolbar={!!props.navigation} onRef={props.onRef} label="返回列表" onPress={props.onBack} />
-      <Toggle pressed={props.article.isStarred} onChange={props.onStar} accessibilityLabel={starLabel()}
+      <Toggle pressed={props.article.isStarred} onChange={props.onStar} accessibilityLabel="收藏"
         focusVisibleStyle={keyboardFocusRing()} pressedStyle={{ backgroundColor: selection() }}
         style={{ minHeight: 44, paddingHorizontal: 8, justifyContent: "center", borderRadius: 5, cursor: "pointer" }}>
         <Text style={{ fontSize: 14, color: props.article.isStarred ? accent() : foreground() }}>{starLabel()}</Text>
       </Toggle>
       <If when={!!props.navigation?.next}><Action toolbar={!!props.navigation} label="下一篇" onPress={() => props.navigation?.next?.()} /></If>
       <If when={!!props.navigation}><Action toolbar={!!props.navigation} expanded={props.navigation?.toolsVisible} onRef={ref => props.navigation?.onToolsRef(ref)} label={props.navigation?.toolsVisible ? "收起工具" : "工具"} onPress={() => props.navigation?.toggleTools()} /></If>
+      <If when={!!props.navigation?.settings}><Action toolbar label="设置" onPress={() => props.navigation?.settings?.()} /></If>
       <Text style={{ color: muted(), fontSize: 12, marginStart: "auto" }}>{percent()}%</Text>
     </View>
     <If when={!props.navigation || props.navigation.toolsVisible}>

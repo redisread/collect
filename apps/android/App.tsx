@@ -220,10 +220,8 @@ function App() {
     return "全部订阅";
   }
 
-  function closeSearch() {
+  function clearSearchResults() {
     searchGeneration++;
-    searchOpen.set(false);
-    searchQuery.set("");
     searchRows.set([]);
     searchPageNumber.set(1);
     searchTotal.set(0);
@@ -231,6 +229,12 @@ function App() {
     searchSubmitted.set(false);
     searchReloading.set(false);
     searchNeedsReload.set(false);
+  }
+
+  function closeSearch() {
+    clearSearchResults();
+    searchOpen.set(false);
+    searchQuery.set("");
     message.set("");
   }
 
@@ -265,22 +269,30 @@ function App() {
       searchTotal.set(total);
       searchNeedsReload.set(false);
     } catch (error) {
-      if (ticket !== searchGeneration || !searchOpen()) return;
-      if (!(await call<{signedIn: boolean}>("session").catch(() => ({signedIn: false}))).signedIn) { reset(); return; }
-      searchError.set(error instanceof Error ? error.message : "联网搜索失败，请重试");
+      await reportSearchError(error, ticket);
     } finally {
       if (ticket === searchGeneration) searchReloading.set(false);
     }
+  }
+
+  async function reportSearchError(error: unknown, ticket: number) {
+    if (ticket !== searchGeneration || !searchOpen()) return;
+    const session = await call<{signedIn: boolean}>("session").catch(() => ({signedIn: false}));
+    if (ticket !== searchGeneration || !searchOpen()) return;
+    if (!session.signedIn) { reset(); return; }
+    searchError.set(error instanceof Error ? error.message : "联网搜索失败，请重试");
   }
 
   async function submitSearch(pageNumber = 1) {
     if (!searchQuery().trim()) { searchError.set("请输入关键词"); return; }
     if (busy() || searchReloading()) return;
     if (pageNumber > 1 && searchNeedsReload()) { await reloadSearchResults(); return; }
+    await run(() => fetchSearchPage(pageNumber));
+  }
+
+  async function fetchSearchPage(pageNumber: number) {
     const query = searchQuery().trim();
     const ticket = ++searchGeneration;
-    busy.set(true);
-    message.set("");
     searchError.set("");
     searchSubmitted.set(true);
     try {
@@ -292,28 +304,16 @@ function App() {
       if (pageNumber === 1) searchNeedsReload.set(false);
       directoryOpen.set(false);
     } catch (error) {
-      if (ticket !== searchGeneration || !searchOpen()) return;
-      if (!(await call<{signedIn: boolean}>("session").catch(() => ({signedIn: false}))).signedIn) { reset(); return; }
-      const detail = error instanceof Error ? error.message : "联网搜索失败，请重试";
-      searchError.set(detail);
-    } finally { busy.set(false); }
+      await reportSearchError(error, ticket);
+    }
   }
 
   function openSearch() {
     if (busy()) return;
-    searchGeneration++;
+    clearSearchResults();
     searchOpen.set(true);
     searchQuery.set("");
-    searchRows.set([]);
-    searchPageNumber.set(1);
-    searchTotal.set(0);
-    searchError.set("");
-    searchSubmitted.set(false);
-    searchReloading.set(false);
-    searchNeedsReload.set(false);
   }
-
-  function changeSearchRange() { closeSearch(); }
 
   async function loadDirectory(open = true): Promise<boolean> {
     const [feedList, folderList] = await Promise.all([
@@ -373,45 +373,26 @@ function App() {
     });
   }
 
-  function selectFeed(feedId: string) {
+  function selectScope(feedId: string, folderId: string | null) {
     void run(async () => {
-      changeSearchRange();
+      const repeatSearch = searchOpen() && searchSubmitted();
+      clearSearchResults(); // Discard the old scope's pages, not the draft.
       selectedFeedId.set(feedId);
-      selectedFolderId.set(null);
-      selectedGroupId.set("");
-      groupPage.set(0); groupTotal.set(0); groupError.set("");
-      rows.set([]);
-      next.set(null);
-      offlinePage.set(false);
-      message.set("");
-      directoryOpen.set(false);
-      await load("", feedId);
-    });
-  }
-
-  function selectFolder(folderId: string) {
-    void run(async () => {
-      changeSearchRange();
-      selectedFeedId.set("");
-      selectedGroupId.set("");
-      groupPage.set(0); groupTotal.set(0); groupError.set("");
       selectedFolderId.set(folderId);
+      selectedGroupId.set("");
+      groupPage.set(0); groupTotal.set(0); groupError.set(""); groupRetryPage.set(null);
       rows.set([]);
       next.set(null);
       offlinePage.set(false);
-      message.set("");
       directoryOpen.set(false);
-      await load("", "", folderId);
+      if (repeatSearch) await fetchSearchPage(1);
+      if (signedIn()) await load("", feedId, folderId);
     });
   }
 
   function showAllArticles() {
-    directoryOpen.set(false);
-    changeSearchRange();
-    const hadSelection = !!selectedGroupId() || !!selectedFeedId() || selectedFolderId() !== null;
-    selectedGroupId.set("");
-    groupPage.set(0); groupTotal.set(0); groupError.set("");
-    if (hadSelection) selectFeed("");
+    if (searchOpen() || selectedGroupId() || selectedFeedId() || selectedFolderId() !== null) selectScope("", null);
+    else directoryOpen.set(false);
   }
 
   function toggleFolder(id: string) {
@@ -517,11 +498,11 @@ function App() {
           <View style={{gap: 8, paddingBottom: 12}}>
             <Text role="header" style={{fontSize: 24, fontWeight: "bold", color: foreground()}}>搜索文章</Text>
             <Text style={{color: muted()}}>搜索范围：{rangeLabel()}</Text>
+            <If when={!!selectedGroupId()}><Text style={{color: muted()}}>智能分组不支持关键词搜索，此处搜索全部订阅。</Text></If>
             <Input accessibilityLabel="搜索关键词" placeholder="搜索标题、正文或摘要" value={searchQuery()}
               onChange={({value}) => {
-                searchGeneration++;
-                searchQuery.set(value); searchRows.set([]); searchPageNumber.set(1); searchTotal.set(0);
-                searchError.set(""); searchSubmitted.set(false); searchReloading.set(false); searchNeedsReload.set(false);
+                clearSearchResults();
+                searchQuery.set(value);
               }} onSubmit={() => void submitSearch(1)}
               style={{...inputColors(), minHeight: 48}}/>
             <Toolbar accessibilityLabel="搜索操作" style={{flexWrap: "wrap", gap: 8}}>
@@ -536,6 +517,7 @@ function App() {
         </If>
         <If when={directoryOpen()}>
           <View style={{gap: 8}}>
+            <If when={searchOpen()}><Text style={{color: muted()}}>选择订阅或文件夹可保留关键词。打开智能分组将退出搜索。</Text></If>
             <If when={!!groupDirectoryError()}><Text style={{color: foreground()}}>{groupDirectoryError()}</Text></If>
             <Action label="刷新智能分组" onPress={() => void run(async () => {
               const removed = await refreshSmartGroups();
@@ -551,13 +533,13 @@ function App() {
                 <View style={{paddingStart: 16, gap: 4}}>
                   <Each of={folder().feeds} key={feed => feed.id}>{feed =>
                     <LibraryControl selected={selectedFeedId() === feed().id} label={feed().title}
-                      onPress={() => selectFeed(feed().id)}/>
+                      onPress={() => selectScope(feed().id, null)}/>
                   }</Each>
                 </View>
               }>
                 <View style={{flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4}}>
                   <LibraryControl fill selected={selectedFolderId() === folder().id} label={folder().name}
-                    name={"查看" + folder().name} onPress={() => selectFolder(folder().id)}/>
+                    name={"查看" + folder().name} onPress={() => selectScope("", folder().id)}/>
                   <LibraryControl label={folder().collapsed ? "展开" : "折叠"}
                     name={(folder().collapsed ? "展开 " : "折叠 ") + folder().name}
                     expanded={!folder().collapsed} onPress={() => toggleFolder(folder().id)}/>
@@ -568,8 +550,8 @@ function App() {
         </If>
         <If when={!directoryOpen()}>
           <If when={!searchOpen()}><Text role="header" style={{fontSize: 26, fontWeight: "bold", color: foreground(), paddingVertical: 8}}>{selectedGroupId() ? smartGroups().find(group => group.id === selectedGroupId())?.name ?? "智能分组" : selectedFolderId() === "" ? "未分类" : selectedFolderId() !== null ? folders().find(folder => folder.id === selectedFolderId())?.name ?? "文件夹信息不可用" : selectedFeedId() ? feeds().find(feed => feed.id === selectedFeedId())?.title ?? "订阅文章" : "全部文章"}</Text></If>
-          <If when={!!selectedGroupId()}><Text style={{color: foreground()}}>{groupTotal()} 篇</Text></If>
-          <If when={!!groupError()}>
+          <If when={!searchOpen() && !!selectedGroupId()}><Text style={{color: foreground()}}>{groupTotal()} 篇</Text></If>
+          <If when={!searchOpen() && !!groupError()}>
           <Action label="重试加载智能分组" onPress={() => void run(() => loadSmartGroup(selectedGroupId(), groupRetryPage() ?? Math.max(1, groupPage() + 1)))}/>
           <Action label="刷新智能分组" onPress={() => void run(async () => {
             const removed = await refreshSmartGroups();

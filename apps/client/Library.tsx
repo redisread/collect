@@ -1,8 +1,8 @@
 import { compactArticle } from "../../api/src/lib/compact-article";
 import { divider, foreground, muted, paper, sidebar } from "./appearance";
 import { cleanup, computed, keymap, List, type ListRef, Scroll, signal, Storage, Text, UrlScheme, View, windowSize } from "nsh";
-import { Collapsible, ResizablePanel, ResizablePanelGroup, Toolbar } from "nsh/base";
-import { api, type Article, type CompactArticle, type Feed, type Folder, type SmartGroup, RequestError } from "./api";
+import { Collapsible, Link, ResizablePanel, ResizablePanelGroup, Toolbar } from "nsh/base";
+import { api, data, type Article, type CompactArticle, type Feed, type Folder, type SmartGroup, RequestError } from "./api";
 import { LibraryControl } from "./LibraryControl";
 import { ArticleRow } from "./ArticleRow";
 import { openUrl, PanResponder, type ViewRef } from "nsh";
@@ -19,6 +19,9 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   const groups = signal<SmartGroup[]>([]);
   const searching = signal(false);
   const menu = signal(false);
+  const rowMenu = signal("");
+  const originalLink = signal("");
+  let originalRequest = 0;
   const readerTools = signal(false);
   let searchTrigger: ViewRef | undefined;
   let menuTrigger: ViewRef | undefined;
@@ -119,7 +122,11 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       pendingRowFocus = "";
       focusRow(ref);
     }
-    return () => { if (rowFocus.get(id) === ref) rowFocus.delete(id); };
+    return () => {
+      if (rowFocus.get(id) !== ref) return;
+      rowFocus.delete(id);
+      if (rowMenu() === id) rowMenu.set("");
+    };
   }
   function moveRowFocus(id: string, direction: number) {
     const rows = articles();
@@ -199,6 +206,9 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       removedIndex.set(null);
     }
     menu.set(false);
+    rowMenu.set("");
+    originalLink.set("");
+    originalRequest++;
     pendingRowFocus = "";
     const returningToUnread = !!route().article && !target.article && target.searchFilter === "unread";
     const ticket = ++generation;
@@ -338,10 +348,22 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       if (alive) feeds.update(items=>items.map(item=>item.id===saved.id ? saved : item));
     } catch (cause) { failed(cause,"自动提取设置保存失败"); }
   }
-  function original() {
-    const url = active()?.url;
-    if (url && /^https?:\/\//i.test(url)) void openUrl(url);
+  async function openOriginal(id: string) {
+    const ticket = ++originalRequest;
+    originalLink.set("");
+    try {
+      // The compact index has no URL. Unlike api.detail, this authenticated read
+      // neither marks the article read nor extracts content unless requested.
+      const article = active()?.id === id ? active()! : await data<{ url: string }>("native/articles/" + encodeURIComponent(id));
+      if (!alive || ticket !== originalRequest) return;
+      const url = new URL(article.url);
+      if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("无效的原文链接");
+      const { opened } = await openUrl(url.href);
+      if (!opened && alive && ticket === originalRequest) originalLink.set(url.href);
+    } catch (cause) { if (ticket === originalRequest) failed(cause, "无法打开原文，请重试"); }
   }
+  function original() { if (active()) void openOriginal(active()!.id); }
+  async function settings() { flushReader?.(); await writes; if (alive) props.onSettings(); }
   async function edge(last: boolean) {
     const ticket = generation;
     while (last && articles().length < total() && !loading()) {
@@ -421,7 +443,8 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
   }
   cleanup(keymap.bind("/", openSearch));
   cleanup(keymap.bind("escape", () => {
-    if (searching()) closeSearch();
+    if (rowMenu()) rowMenu.set("");
+    else if (searching()) closeSearch();
     else if (menu()) {
       menu.set(false);
       if (wide() || !route().article) menuTrigger?.focus();
@@ -445,6 +468,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
         <If when={!wide() && !route().article}>
           <LibraryControl icon="folder" label={route().subscriptions ? "返回列表" : "选择订阅"} onPress={() => route().subscriptions ? list() : go({ ...route(), article: "", subscriptions: true })} />
         </If>
+        <If when={!wide()}><Action toolbar label="设置" onPress={settings} /></If>
         <LibraryControl icon="menu" name="更多选项" label={wide() ? "更多选项" : "更多"} expanded={menu()} onRef={ref => { menuTrigger = ref; }}
           onPress={() => { searching.set(false); readerTools.set(false); menu.set(!menu()); }} />
       </View>
@@ -453,7 +477,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       <Action label="快捷键" onPress={()=>help.set(!help())} />
       <Action label="刷新" onPress={refresh} />
       <Action label="管理订阅" onPress={async () => { flushReader?.(); await writes; props.onManage(); }} />
-      <Action label="个人设置" onPress={async () => { flushReader?.(); await writes; props.onSettings(); }} />
+      <Action label="个人设置" onPress={settings} />
       <Action label="退出登录" onPress={async () => { flushReader?.(); await writes; props.onLogout(); }} />
     </Toolbar></If>
     <If when={help()}><Text style={{ color: foreground() }}>J / K 上下篇，^ / $ 第一篇或末篇，gg / G 正文顶部或底部，M 已读，S 收藏，L 稍后读，O 原文，E 提取，T 翻译，V 切换原文、译文和双语，R 刷新，/ 搜索，1 / 2 / 3 切换栏，Esc 返回，? 帮助。</Text></If>
@@ -461,6 +485,11 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
       searching.set(false); go(next);
     }} onCancel={closeSearch} /></If>
     <If when={!!error()}><Text style={{ color: foreground() }} accessibilityLiveRegion="polite">{error()}</Text></If>
+    <If when={!!originalLink()}><View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center", paddingHorizontal: 12 }}>
+      <Text accessibilityLiveRegion="polite" style={{ color: muted() }}>浏览器未能打开新标签页。</Text>
+      <Link href={originalLink()} accessibilityLabel="前往原文" style={{ padding: 8 }}><Text style={{ color: foreground(), textDecorationLine: "underline" }}>前往原文</Text></Link>
+      <Action toolbar label="关闭提示" onPress={() => originalLink.set("")} />
+    </View></If>
     <ResizablePanelGroup style={{ flex: 1, minHeight: 0 }} handleStyle={{ backgroundColor: divider() }} handleAccessibilityLabel="调整栏宽">
       <ResizablePanel visible={wide() || route().subscriptions} size={wide() ? railWidth() : undefined} minSize={wide() ? 184 : 0} fixed={wide()}>
         <If when={wide() || route().subscriptions}><View role="navigation" accessibilityLabel="资料库" style={{ flex: 1, paddingHorizontal: 12, paddingTop: wide() ? 20 : 8, backgroundColor: sidebar() }}>
@@ -497,10 +526,17 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
             viewabilityConfig={{ itemVisibleThreshold: 1 }} onViewableItemsChange={({ viewableItems }) => {
               fullyVisible = new Set(viewableItems.map(item => item.key));
             }}
-            empty={<If when={!loading() && !error()}><Text style={{ color: muted(), padding: 16 }}>暂无文章</Text></If>}
+            empty={<If when={!loading() && !error()}><View style={{ padding: 16, gap: 8, alignItems: "flex-start" }}>
+              <Text style={{ color: muted() }}>{route().searchFilter === "unread" ? "暂无未读文章" : "暂无文章"}</Text>
+              <If when={route().searchFilter === "unread"}><Action label="显示全部" onPress={() => go({ ...route(), article: "", searchFilter: undefined })} /></If>
+            </View></If>}
             footer={<If when={articles().length < total()}><Action toolbar label="加载更多" onPress={more} /></If>}>
             {row => <ArticleRow layout={wide() && !inColumns() ? "index" : "compact"} selected={route().article === row().id}
-              source={feedById().get(row().feedId)?.title} onRef={ref => registerRow(row().id, ref)} article={row()}
+              source={feedById().get(row().feedId)?.title} onRef={(ref, id) => registerRow(id, ref)} article={row()}
+              menu={{ open: rowMenu() === row().id, showTrigger: !wide(), setOpen: open => {
+                if (open) rowMenu.set(row().id);
+                else if (rowMenu() === row().id) rowMenu.set("");
+              }, later: () => flag("isReadLater", row()), original: () => openOriginal(row().id) }}
               onStep={direction => moveRowFocus(row().id, direction)} onFlag={field => flag(field, row())} onOpen={() => open(row().id)} />}
           </List>
           </View>
@@ -512,6 +548,7 @@ export function Library(props: { onExpired: () => void; onLogout: () => void; on
           <Each of={active() ? [active()!] : []} key={item => item.id + ":" + (item.content ?? "")}>{item =>
             <Reader renderDocument={renderBody=><ArticleDocument browserTranslate={translateInBrowser} hideTools={!readerTools()} article={item()} renderBody={renderBody}/>} navigation={{
               next: (removedIndex() ?? (articles().findIndex(a => a.id === item().id) + 1)) < total() ? () => { void step(1); } : undefined,
+              settings: wide() ? undefined : settings,
               toolsVisible: readerTools(),
               onToolsRef: ref => { toolsTrigger = ref; },
               toggleTools: () => { searching.set(false); menu.set(false); readerTools.set(!readerTools()); },

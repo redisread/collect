@@ -20,8 +20,9 @@ export function Choice(props: { accessibilityLabel: string; value: string; place
     itemStyle={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 12, color: foreground() }} />;
 }
 
-export function SectionTabs<T extends string>(props: { label: string; value: T; items: Option<T>[]; disabled?: boolean; onChange: (value: T) => void }) {
-  return <Tabs orientation="horizontal" accessibilityLabel={props.label} style={{ flexDirection: "row", flexWrap: "wrap", gap: 2 }}>
+export function SectionTabs<T extends string>(props: { label: string; value: T; items: Option<T>[]; vertical?: boolean; disabled?: boolean; onChange: (value: T) => void }) {
+  return <Tabs orientation={props.vertical ? "vertical" : "horizontal"} accessibilityLabel={props.label}
+    style={{ flexDirection: props.vertical ? "column" : "row", flexWrap: props.vertical ? "nowrap" : "wrap", gap: 2 }}>
     <Each of={props.items} key={item => item.value}>{item =>
       <Tab accessibilityLabel={item().title} selected={props.value === item().value} disabled={props.disabled}
         onPress={() => props.onChange(item().value)} focusVisibleStyle={keyboardFocusRing()}

@@ -88,6 +88,23 @@ test('standalone contributes no idle layout and offline navigation opens the fal
   await page.context().setOffline(true);
   await page.goto(origin + '/unavailable');
   await page.getByRole('heading', { name: '暂时无法连接' }).waitFor();
+  await page.keyboard.press('Tab');
+  const retry = page.getByRole('link', { name: '重试' });
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme });
+    const contrast = await retry.evaluate(link => {
+      if (!link.matches(':focus-visible')) return 0;
+      const luminance = color => {
+        const [r, g, b] = color.match(/[\d.]+/g).map(x => Number(x) / 255)
+          .map(x => x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const ring = luminance(getComputedStyle(link).outlineColor);
+      const paper = luminance(getComputedStyle(document.body).backgroundColor);
+      return (Math.max(ring, paper) + 0.05) / (Math.min(ring, paper) + 0.05);
+    });
+    assert.ok(contrast >= 3, `${colorScheme} retry focus outline contrast: ${contrast}`);
+  }
 });
 
 test('a real waiting worker can be deferred and a subsequent update activates and reloads', async t => {
