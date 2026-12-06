@@ -194,9 +194,11 @@ smartFoldersRoute.get("/:id/articles", async (c) => {
 
     const orderBy = articleOrder(await readArticleOrder(db, userId));
     const compact = c.req.query("view") === "compact";
+    const includeVersions = compact && c.req.query("includeVersions") === "true";
     const ruleFields = new Set(compact && Array.isArray(rules?.conditions) ? rules.conditions.map(rule => rule?.field) : []);
     const candidates = compact ? db.select({
       ...compactArticleColumns,
+      ...(includeVersions && { readVersion: articles.readVersion, starVersion: articles.starVersion }),
       ...(ruleFields.has("content") && { content: articles.content }),
       ...(ruleFields.has("summary") && { summary: articles.summary }),
       ...(ruleFields.has("author") && { author: articles.author }),
@@ -216,7 +218,14 @@ smartFoldersRoute.get("/:id/articles", async (c) => {
     return c.json({
       success: true,
       data: {
-        articles: compact ? paginatedArticles.map(compactArticle) : paginatedArticles,
+        articles: compact ? paginatedArticles.map(article => {
+          const row = compactArticle(article);
+          if (includeVersions) Object.assign(row, {
+            readVersion: (article as typeof article & { readVersion: number }).readVersion,
+            starVersion: (article as typeof article & { starVersion: number }).starVersion,
+          });
+          return row;
+        }) : paginatedArticles,
         total,
         page,
         pageSize,

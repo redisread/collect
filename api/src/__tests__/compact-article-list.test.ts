@@ -129,6 +129,16 @@ it.each<[SmartFolderRules['operator'], SmartFolderCondition[], string[], string[
   }
 });
 
+it('returns article versions to native smart-folder readers without widening default compact rows', async () => {
+  db.sqlite.exec("UPDATE articles SET read_version=4, star_version=7 WHERE id='a'");
+  const regular = await page('smart-folders/g/articles?view=compact&pageSize=10');
+  expect(regular.articles.find(row => row.id === 'a')).not.toHaveProperty('starVersion');
+  prepare.mockClear();
+  const native = await page('smart-folders/g/articles?view=compact&includeVersions=true&pageSize=10');
+  expectProjection(['read_version', 'star_version']);
+  expect(native.articles.find(row => row.id === 'a')).toMatchObject({readVersion:4, starVersion:7});
+});
+
 it('keeps all compact endpoints authenticated and foreign folders and details inaccessible', async () => {
   for (const path of ['articles?', 'articles/search?q=needle&', 'smart-folders/g/articles?']) {
     expect((await request(path+'view=compact', false)).status).toBe(401);
