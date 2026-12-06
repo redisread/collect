@@ -119,9 +119,16 @@ function Library() {
   let list: ListRef | undefined;
   let settingsButton: ViewRef | undefined;
   const rowRefs = new Map<string, ViewRef>();
-  let bookmark:
-    | { id?: string; index: number; offset: number; focus?: string }
-    | undefined;
+  const pageSize = 40;
+  const limit = signal(pageSize);
+  const rowMenu = signal<string | null>(null);
+  const bookmark = signal<{
+    id?: string;
+    index: number;
+    offset: number;
+    focus?: string;
+    rowsAfterAnchor: number;
+  } | null>(null);
   let restoring = false;
   let focusAfterLayout: string | undefined;
   function focus(ref?: ViewRef) {
@@ -150,34 +157,26 @@ function Library() {
       index,
       offset: position?.offset ?? 0,
       focus: focusId,
+      rowsAfterAnchor: Math.max(0, Math.min(limit(), items.length) - index - 1),
     };
   }
   function restore() {
-    if (!restoring || !bookmark || !list) return;
+    const position = returnPosition();
+    if (!restoring || !position || !list) return;
     restoring = false;
-    const items = rows();
-    const found = items.findIndex((item) => item.id === bookmark!.id);
-    const index =
-      found < 0 ? Math.min(bookmark.index, items.length - 1) : found;
-    if (index >= 0)
+    limit.set(renderLimit());
+    bookmark.set(null);
+    if (position.index >= 0)
       list.scrollToIndex({
-        index,
-        viewOffset: -bookmark.offset,
+        index: position.index,
+        viewOffset: -position.offset,
         animated: false,
       });
-    const id = bookmark.focus;
-    bookmark = undefined;
-    if (!id) {
-      focus(settingsButton);
-      return;
-    }
-    const target = items.some((item) => item.id === id) ? id : items[index]?.id;
-    if (!target) return;
-    if (rowRefs.has(target)) focus(rowRefs.get(target));
-    else focusAfterLayout = target;
+    if (!position.focus) focus(settingsButton);
+    else if (rowRefs.has(position.focus)) focus(rowRefs.get(position.focus));
+    else focusAfterLayout = position.focus;
   }
   let navigation: string[] = [];
-  const limit = signal(40);
   const documentVersion = signal(0);
   let opening = 0;
   let receivedCatalog = false;
@@ -208,7 +207,7 @@ function Library() {
         if (!managing() && !settingsOpen()) {
           const position = await measureBookmark(id);
           if (generation !== opening) return;
-          bookmark = position;
+          bookmark.set(position);
         }
       }
       managing.set(false);
@@ -228,7 +227,7 @@ function Library() {
   }
   function close() {
     opening++;
-    restoring = !!bookmark;
+    restoring = !!bookmark();
     selected.set(null);
     toolsVisible.set(false);
   }
@@ -290,6 +289,29 @@ function Library() {
       ? scopedRows().filter((row) => !row.isRead || row.id === retained())
       : scopedRows(),
   );
+  const returnPosition = computed(() => {
+    const saved = bookmark();
+    if (!saved) return null;
+    const items = rows();
+    const anchor = items.findIndex((item) => item.id === saved.id);
+    const index = anchor < 0 ? Math.min(saved.index, items.length - 1) : anchor;
+    const focusIndex = saved.focus
+      ? items.findIndex((item) => item.id === saved.focus)
+      : -1;
+    // Keep the previously rendered rows below the anchor so scrolling can restore its offset.
+    const end = Math.min(
+      items.length,
+      Math.max(index + saved.rowsAfterAnchor + 1, focusIndex + 1),
+    );
+    return {
+      index,
+      offset: saved.offset,
+      focus: saved.focus && items[focusIndex < 0 ? index : focusIndex]?.id,
+      end,
+    };
+  });
+  const renderLimit = () =>
+    Math.max(limit(), Math.ceil((returnPosition()?.end ?? 0) / pageSize) * pageSize);
   const filteredEmpty = () =>
     hideRead() && scopedRows().length > 0 && rows().length === 0;
   cleanup(
@@ -336,7 +358,7 @@ function Library() {
       <If when={settingsOpen()}>
         <Settings
           onBack={() => {
-            restoring = !!bookmark;
+            restoring = !!bookmark();
             settingsOpen.set(false);
           }}
         />
@@ -358,7 +380,7 @@ function Library() {
             browse.set({ type, id });
             scope.set("all");
             void readPreference();
-            limit.set(40);
+            limit.set(pageSize);
             managing.set(false);
           }}
           onMarkRead={(type, id) =>
@@ -408,7 +430,7 @@ function Library() {
                 const generation = ++opening;
                 const position = await measureBookmark();
                 if (generation === opening) {
-                  bookmark = position;
+                  bookmark.set(position);
                   settingsOpen.set(true);
                 }
               })
@@ -431,7 +453,7 @@ function Library() {
             browse.set(null);
             scope.set(value);
             void readPreference();
-            limit.set(40);
+            limit.set(pageSize);
           }}
         />
         <Toolbar
@@ -489,7 +511,7 @@ function Library() {
             list = ref;
           }}
           onLayout={restore}
-          each={rows().slice(0, limit())}
+          each={rows().slice(0, renderLimit())}
           keyExtractor={(article) => article.id}
           estimatedItemSize={68}
           style={{ flex: 1 }}
@@ -504,11 +526,11 @@ function Library() {
             </View>
           }
           footer={
-            <If when={rows().length > limit()}>
+            <If when={rows().length > renderLimit()}>
               <Action
                 toolbar
                 label="加载更多"
-                onPress={() => limit.set(limit() + 40)}
+                onPress={() => limit.set(renderLimit() + pageSize)}
               />
             </If>
           }
@@ -521,7 +543,17 @@ function Library() {
                 catalog().feeds.find((feed) => feed.id === article().feedId)
                   ?.title
               }
-              onRef={(ref) => registerRow(article().id, ref)}
+              onRef={(ref, id) => registerRow(id, ref)}
+              menu={{
+                open: rowMenu() === article().id,
+                showTrigger: true,
+                setOpen: (open) => {
+                  if (open) rowMenu.set(article().id);
+                  else if (rowMenu() === article().id) rowMenu.set(null);
+                },
+                later: () => toggle(article(), "isReadLater"),
+                original: () => nativeAction("openOriginal", article().id),
+              }}
               onOpen={() => open(article().id)}
               onFlag={(field) => toggle(article(), field)}
             />

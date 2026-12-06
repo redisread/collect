@@ -1,0 +1,101 @@
+import { expect, open, test } from "nsh/test";
+
+const articles = Array.from({ length: 64 }, (_, i) => ({
+  id: `row-${i}`, title: `Story ${i}`, feedId: "daily", isRead: false,
+  isStarred: false, isReadLater: false, content: "<p>Story text</p>",
+}));
+const catalog = { articles, feeds: [{ id: "daily", title: "Daily" }], folders: [], status: "" };
+const preferences = { hasAvatar: false, name: "Reader", email: "reader@example.test", sort: "desc", language: "zh-CN", appearance: "system", days: 30 };
+const guidance = "导入完成，请返回阅读器点按“同步”刷新订阅列表。";
+
+function reader(handlers: Record<string, unknown> = {}, height = 844) {
+  return open("./App.tsx", { platform: "ios", width: 402, height, host: { handlers: {
+    sessionState: true, library: catalog, settings: preferences,
+    openArticle: ({ id }: { id: string }) => articles.find((row) => row.id === id),
+    ...handlers,
+  } } });
+}
+
+for (const route of ["设置", "Story 39"]) {
+  test(`restores the shifted last row of the first page after ${route}`, async () => {
+    const app = await reader({}, 252);
+    const list = "id:iphone-article-list";
+    const row = "label:Story 39";
+    await app.waitFor(list);
+    await app.scroll(list, 4000);
+    const top = app.layout(list)!.y;
+    await app.scroll(list, app.layout(row)!.y - top + 4);
+    const y = app.layout(row)!.y;
+    expect(y <= top && y + app.layout(row)!.height > top).toBe(true);
+    await app.press(route);
+    const back = route === "设置" ? "返回阅读器" : "返回列表";
+    await app.waitFor(back);
+    await app.host.send("catalog", { ...catalog, articles: [{ ...articles[0], id: "new", title: "New" }, ...articles] });
+    await app.press(back);
+    await app.waitFor(row);
+    expect(Math.abs(app.layout(row)!.y - y) <= 1).toBe(true);
+    await app.keyboard.press("Enter");
+    await app.waitFor(back);
+    if (route === "Story 39") {
+      const opened = app.host.calls().filter(({ name }) => name === "openArticle");
+      expect(opened.map(({ data }) => data)).toEqual(Array(2).fill({ id: "row-39", refreshOnly: false }));
+    }
+  });
+}
+
+test("row commands operate on an unread article without opening it", async () => {
+  const app = await reader({ changeArticle: true, openOriginal: true });
+  const trigger = "label:文章操作：Story 0";
+  for (const command of ["收藏", "加入稍后读", "打开原文", "标为已读"]) {
+    await app.press(trigger);
+    await app.press(`role:menuitem[${command}]`);
+  }
+  expect(app.host.calls().filter(({ name }) => ["changeArticle", "openOriginal", "openArticle"].includes(name))).toEqual([
+    { name: "changeArticle", data: { id: "row-0", field: "isStarred", value: 1 } },
+    { name: "changeArticle", data: { id: "row-0", field: "isReadLater", value: 1 } },
+    { name: "openOriginal", data: { id: "row-0" } },
+    { name: "changeArticle", data: { id: "row-0", field: "isRead", value: 1 } },
+  ]);
+});
+
+const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aE1sAAAAASUVORK5CYII=";
+
+test("profile refresh clears an already displayed cached avatar", async () => {
+  const app = await reader({ settings: ({ operation }: { operation: string }) => {
+    if (operation === "profile") return preferences;
+    if (operation === "avatarRead") return image;
+    return { ...preferences, hasAvatar: true };
+  } });
+  await app.press("设置");
+  await app.press("个人资料");
+  await app.waitFor("选择头像");
+  expect(app.host.calls().filter(({ name }) => name === "settings").map(({ data }) => data)).toEqual([
+    { operation: "get" }, { operation: "avatarRead" }, { operation: "profile" },
+  ]);
+  expect(app.shows("移除头像")).toBe(false);
+  expect(app.shows("当前头像")).toBe(false);
+});
+
+test("a pending avatar read cannot repopulate the refreshed profile", async () => {
+  const app = await open("./tests/AvatarProfileRefresh.tsx", { platform: "ios", host: { handlers: { settings: image } } });
+  await app.waitFor("选择头像");
+  expect(app.host.calls().map(({ data }) => data)).toEqual([{ operation: "avatarRead" }]);
+  expect(app.shows("移除头像")).toBe(false);
+  expect(app.shows("当前头像")).toBe(false);
+});
+
+for (const completion of ["confirmOPML", "refreshOPML"]) {
+  test(`shows subscription refresh guidance when ${completion} completes the import`, async () => {
+    const app = await reader({ settings: ({ operation }: { operation: string }) => {
+      if (operation === "get") return preferences;
+      return { id: "job", total: 1, skipped: 0, failed: 0, imported: operation === completion ? 1 : 0,
+        status: operation === completion ? "completed" : operation === "importOPML" ? "preview" : "processing" };
+    } });
+    await app.press("设置"); await app.press("导入 OPML"); await app.press("确认导入");
+    if (completion === "refreshOPML") {
+      expect(app.shows(guidance)).toBe(false);
+      await app.press("刷新导入进度");
+    }
+    await app.waitFor(guidance);
+  });
+}

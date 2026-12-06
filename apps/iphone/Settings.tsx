@@ -245,6 +245,11 @@ export function Settings(props: { onBack: () => void }) {
               {job()?.total} 个条目 · 已导入 {job()?.imported} · 跳过{" "}
               {job()?.skipped} · 失败 {job()?.failed}
             </Text>
+            <If when={job()?.status === "completed"}>
+              <Text accessibilityLiveRegion="polite" style={{ color: foreground() }}>
+                导入完成，请返回阅读器点按“同步”刷新订阅列表。
+              </Text>
+            </If>
             <Action
               label={job()?.status === "preview" ? "确认导入" : "刷新导入进度"}
               onPress={() =>

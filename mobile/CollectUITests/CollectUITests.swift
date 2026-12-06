@@ -302,10 +302,27 @@ final class CollectUITests: XCTestCase {
     XCTAssertFalse(app.buttons["阅读 Archive2"].exists)
   }
 
+  @MainActor func testRowMenuAddsUnreadArticleToLater() {
+    let app = preview()
+    tap("未读", in: app)
+    tap("文章操作：给阅读留一点时间", in: app)
+    tap("加入稍后读", in: app)
+    XCTAssertTrue(app.buttons["给阅读留一点时间"].exists)
+    XCTAssertFalse(app.buttons["返回列表"].exists)
+    tap("稍后读", in: app)
+    XCTAssertTrue(app.buttons["给阅读留一点时间"].waitForExistence(timeout: 5))
+  }
+
   @MainActor func testFolderAndFeedNavigation() {
     let app = preview()
     tap("管理订阅", in: app)
     tap("文件夹", in: app)
+    XCTAssertFalse(app.buttons["阅读 目录订阅"].exists)
+    tap("展开测试目录的订阅", in: app)
+    XCTAssertTrue(app.buttons["阅读 目录订阅"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["展开未分类的订阅"].exists)
+    tap("收起测试目录的订阅", in: app)
+    XCTAssertFalse(app.buttons["阅读 目录订阅"].exists)
     tap("阅读 测试目录", in: app)
     XCTAssertTrue(app.buttons["目录中的文章"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["给阅读留一点时间"].exists)
@@ -420,6 +437,30 @@ final class CollectUITests: XCTestCase {
     try checkReturn(focus: "设置")
   }
 
+  @MainActor func testShiftedAnchorSurvivesCatalogReorderingInSettings() throws {
+    let (app, list) = try launchReaderFixture()
+    if app.buttons["显示已读"].exists { tap("显示已读", in: app) }
+    for _ in 0..<2 { list.swipeUp(velocity: .slow) }
+    let viewport = list.frame
+    let rows = list.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Position "))
+    let anchor = try XCTUnwrap(rows.allElementsBoundByIndex.first {
+      $0.frame.minY <= viewport.minY + 1 && $0.frame.maxY > viewport.minY + 1
+    })
+    let title = anchor.label
+    let ordinal = try XCTUnwrap(Int(title.suffix(3)))
+    XCTAssertGreaterThan(ordinal, 1)
+    XCTAssertGreaterThanOrEqual(64 - ordinal, 40, "Reordering must move the anchor beyond page one")
+    let offset = viewport.minY - anchor.frame.minY
+    tap("设置", in: app)
+    tap("文章排序, 最新发布优先", in: app)
+    tap("最早发布优先", in: app)
+    XCTAssertTrue(app.buttons["文章排序, 最早发布优先"].waitForExistence(timeout: 5))
+    tap("返回阅读器", in: app)
+    let restored = list.buttons[title]
+    XCTAssertTrue(restored.waitForExistence(timeout: 5), title)
+    XCTAssertEqual(list.frame.minY - restored.frame.minY, offset, accuracy: 4, title)
+  }
+
   @MainActor private func launchReaderFixture() throws -> (XCUIApplication, XCUIElement) {
     let env = ProcessInfo.processInfo.environment
     try XCTSkipIf(env["COLLECT_LIST_EMAIL"] == nil, "Run mobile/CollectUITests/test-reader-list.sh on a fresh simulator.")
@@ -447,9 +488,11 @@ final class CollectUITests: XCTestCase {
     let (app, _) = try launchReaderFixture()
     tap("设置", in: app); tap("个人资料", in: app)
     tap("选择头像", in: app)
-    let pickerCancel = app.buttons.matching(NSPredicate(format: "label IN %@ OR identifier == %@", ["Cancel", "取消", "关闭", "Close"], "Cancel")).firstMatch
-    XCTAssertTrue(pickerCancel.waitForExistence(timeout: 5), app.debugDescription)
+    let pickerCancel = app.navigationBars.buttons["Cancel"]
+    XCTAssertTrue(pickerCancel.waitForExistence(timeout: 8), app.debugDescription)
     pickerCancel.tap()
+    XCTAssertTrue(pickerCancel.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["选择头像"].isEnabled)
     XCTAssertFalse(app.buttons["保存头像"].exists)
     tap("选择头像", in: app)
     let photo = app.scrollViews["photosView_content_scroll_view"].images.matching(identifier: "PXGGridLayout-Info").firstMatch

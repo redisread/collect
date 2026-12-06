@@ -35,18 +35,20 @@ export function PhotoAvatar(props: {
     revision++;
     clearDraft();
   });
-  async function load() {
-    const ticket = ++revision;
-    const url = await host.call<string>("settings", {
-      operation: "avatarRead",
-    });
-    if (alive && revision === ticket) existing.set(url);
-  }
   effect(() => {
-    if (props.hasAvatar)
-      void load().catch(() => {
-        if (alive) message.set("无法加载头像预览");
-      });
+    const ticket = ++revision;
+    if (!props.hasAvatar) {
+      existing.set("");
+      return;
+    }
+    void host.call<string>("settings", { operation: "avatarRead" }).then(
+      (url) => {
+        if (alive && revision === ticket) existing.set(url);
+      },
+      () => {
+        if (alive && revision === ticket) message.set("无法加载头像预览");
+      },
+    );
   });
   async function run(action: () => Promise<void>) {
     if (busy()) return;
