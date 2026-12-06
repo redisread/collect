@@ -149,6 +149,16 @@ final class OfflineLibrary implements AutoCloseable {
         List<String> bodies = ids("SELECT id FROM documents WHERE kind='article'");
         Set<String> folderFeeds = folderId == null ? null : cachedFolderFeeds(folderId);
         if (folderId != null && folderFeeds == null) return null;
+        if (folderId != null) {
+            // An explicitly cached empty folder page is useful offline. Require
+            // the exact scope and cursor so unrelated cached pages cannot imply
+            // that a folder is empty.
+            JSONObject scopedPage = read("page", "folder:" + folderId + ":" + after);
+            JSONArray scopedRows = scopedPage == null ? null : scopedPage.optJSONArray("articles");
+            if (scopedRows != null && scopedRows.length() == 0) {
+                return new JSONObject().put("articles", new JSONArray()).put("next", JSONObject.NULL);
+            }
+        }
         if (pages.isEmpty() && bodies.isEmpty()) return null;
         TreeMap<String, JSONObject> rows = new TreeMap<>();
         for (String cursor : pages) {
