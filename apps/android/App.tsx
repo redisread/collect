@@ -11,7 +11,7 @@ import type { Article, Feed, Folder } from "../client/api";
 
 type Row = Article & { starVersion: number; readVersion: number; offline?: boolean; pending?: boolean; progressPending?: boolean; removed?: boolean; conflict?: boolean };
 type Page = { articles: Row[]; next: string | null; offline?: boolean; pending: boolean; progressPending?: boolean };
-type Collection<T> = { success: boolean; data: T[] };
+type Collection<T> = { success: boolean; data: T[]; offline?: boolean };
 
 async function call<T>(name: string, args = {}): Promise<T> {
   return JSON.parse(await host.call<string>(name, args));
@@ -31,6 +31,7 @@ function App() {
   const feeds = signal<Feed[]>([]);
   const folders = signal<Folder[]>([]);
   const selectedFeedId = signal("");
+  const selectedFolderId = signal<string | null>(null);
   const directoryOpen = signal(false);
   const collapsedFolders = signal(new Set<string>());
   const directorySections = computed(() => [...folders(), {id: "", name: "未分类"}].map(folder => ({
@@ -63,13 +64,14 @@ function App() {
 
   function closeManagement() {
     managing.set(false);
-    void run(() => load());
+    void run(refreshList);
   }
 
   function clearDirectory() {
     feeds.set([]);
     folders.set([]);
     selectedFeedId.set("");
+    selectedFolderId.set(null);
     directoryOpen.set(false);
     collapsedFolders.set(new Set());
   }
@@ -99,8 +101,9 @@ function App() {
     } finally { busy.set(false); }
   }
 
-  async function load(after = "", feedId = selectedFeedId()) {
-    const page = await call<Page>("articles", {after, feedId});
+  async function load(after = "", feedId = selectedFeedId(), folderId = selectedFolderId()) {
+    const scope = folderId !== null ? {folderId} : feedId ? {feedId} : {};
+    const page = await call<Page>("articles", {after, ...scope});
     rows.set(after ? [...rows(), ...page.articles] : page.articles);
     next.set(page.next);
     offlinePage.set(!!page.offline);
@@ -109,24 +112,58 @@ function App() {
     if ((page.pending || page.progressPending) && !page.offline) await sync();
   }
 
-  async function loadDirectory() {
+  async function loadDirectory(open = true): Promise<boolean> {
     const [feedList, folderList] = await Promise.all([
       call<Collection<Feed>>("subscription", {operation: "feeds"}),
       call<Collection<Folder>>("subscription", {operation: "folders"}),
     ]);
+    const selectedFolder = selectedFolderId();
+    const folderMissing = selectedFolder !== null && selectedFolder !== ""
+      && !folderList.data.some(folder => folder.id === selectedFolder);
+    // An incomplete offline catalog cannot confirm deletion. Keep the last
+    // confirmed directory visible so its title matches the retained scope.
+    if (folderMissing && (feedList.offline || folderList.offline)) {
+      if (open) directoryOpen.set(true);
+      message.set("文件夹信息未确认，已保留当前筛选");
+      return false;
+    }
     feeds.set(feedList.data.filter(feed => !feed.unsubscribedAt));
     folders.set(folderList.data);
-    directoryOpen.set(true);
+    if (open) directoryOpen.set(true);
+    if (!folderMissing) return false;
+    selectedFolderId.set(null);
+    selectedFeedId.set("");
+    rows.set([]);
+    next.set(null);
+    offlinePage.set(false);
+    return true;
+  }
+
+  async function refreshList() {
+    // The article cache remains useful when this account has never opened the
+    // subscription directory. Keep the last known directory and still attempt
+    // the selected article scope if refreshing its metadata is unavailable.
+    let removedFolder = false;
+    try { removedFolder = await loadDirectory(false); } catch {}
+    await load();
+    if (removedFolder) message.set("此文件夹已不存在，已返回全部文章");
   }
 
   function toggleDirectory() {
     if (directoryOpen()) { directoryOpen.set(false); return; }
-    void run(loadDirectory);
+    void run(async () => {
+      const removedFolder = await loadDirectory();
+      if (removedFolder) {
+        await load();
+        message.set("此文件夹已不存在，已返回全部文章");
+      }
+    });
   }
 
   function selectFeed(feedId: string) {
     void run(async () => {
       selectedFeedId.set(feedId);
+      selectedFolderId.set(null);
       rows.set([]);
       next.set(null);
       offlinePage.set(false);
@@ -136,8 +173,21 @@ function App() {
     });
   }
 
+  function selectFolder(folderId: string) {
+    void run(async () => {
+      selectedFeedId.set("");
+      selectedFolderId.set(folderId);
+      rows.set([]);
+      next.set(null);
+      offlinePage.set(false);
+      message.set("");
+      directoryOpen.set(false);
+      await load("", "", folderId);
+    });
+  }
+
   function showAllArticles() {
-    if (selectedFeedId()) selectFeed("");
+    if (selectedFeedId() || selectedFolderId() !== null) selectFeed("");
   }
 
   function toggleFolder(id: string) {
@@ -211,18 +261,22 @@ function App() {
       <View style={{flexDirection: "row", gap: 8}}>
         <Action label="管理订阅" onPress={() => { if (!busy()) { tab.set("feeds"); managing.set(true); } }}/>
         <Action label="订阅目录" expanded={directoryOpen()} onPress={toggleDirectory}/>
-        <Action label="刷新" onPress={() => void run(() => load())}/>
+        <Action label="刷新" onPress={() => void run(refreshList)}/>
         <Action label="退出登录" onPress={() => void run(async () => { try { await call("logout"); } finally { reset(); } })}/>
       </View>
       <If when={directoryOpen()}>
         <Scroll style={{maxHeight: 240}}>
-          <Action primary={!selectedFeedId()} label="全部文章" onPress={showAllArticles}/>
+          <Action primary={!selectedFeedId() && selectedFolderId() === null} label="全部文章" onPress={showAllArticles}/>
           <Each of={directorySections()} key={folder => (folder.id || "uncategorized") + (folder.collapsed ? ":collapsed" : ":expanded")}>{folder => {
             const folderId = folder().id;
             const collapsed = folder().collapsed;
             return <View style={{gap: 4, paddingVertical: 4}}>
-              <Action label={(collapsed ? "展开 " : "折叠 ") + (folder().name || "未分类")}
-                expanded={!collapsed} onPress={() => toggleFolder(folderId)}/>
+              <View style={{flexDirection: "row", gap: 4, alignItems: "center"}}>
+                <View style={{flex: 1}}><Action label={(collapsed ? "展开 " : "折叠 ") + (folder().name || "未分类")}
+                  expanded={!collapsed} onPress={() => toggleFolder(folderId)}/></View>
+                <Action primary={selectedFolderId() === folderId} label="查看"
+                  onPress={() => selectFolder(folderId)}/>
+              </View>
               <If when={!collapsed}>
                 <Each of={folder().feeds} key={feed => feed.id}>{feed =>
                   <Action primary={selectedFeedId() === feed().id} label={feed().title}
@@ -233,7 +287,7 @@ function App() {
           }}</Each>
         </Scroll>
       </If>
-      <Text style={{color: foreground()}}>{selectedFeedId() ? feeds().find(feed => feed.id === selectedFeedId())?.title ?? "订阅文章" : "全部文章"}</Text>
+      <Text style={{color: foreground()}}>{selectedFolderId() === "" ? "未分类" : selectedFolderId() !== null ? folders().find(folder => folder.id === selectedFolderId())?.name ?? "文件夹信息不可用" : selectedFeedId() ? feeds().find(feed => feed.id === selectedFeedId())?.title ?? "订阅文章" : "全部文章"}</Text>
       <Scroll style={{flex: 1}}>
         <Each of={rows()} key={a => a.id}>{a =>
           <ArticleRow article={a()} onRef={() => {}} onOpen={() => void run(async () => current.set(await call<Row>("article", {id: a().id})))}
@@ -241,7 +295,7 @@ function App() {
         }</Each>
         <If when={rows().length === 0 && offlinePage()}><Text style={{color: foreground()}}>此订阅没有可用的离线文章</Text></If>
         <If when={rows().length === 0 && !offlinePage()}><Text style={{color: foreground()}}>暂无文章</Text></If>
-        <If when={!!next()}><Action label="加载更多" onPress={() => void run(() => load(next()!, selectedFeedId()))}/></If>
+        <If when={!!next()}><Action label="加载更多" onPress={() => void run(() => load(next()!, selectedFeedId(), selectedFolderId()))}/></If>
       </Scroll>
     </If>
     <If when={!!current()}>
