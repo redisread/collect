@@ -12,6 +12,7 @@ final class LibraryStore {
   var feeds: [FeedDTO] = []
   var folders: [FolderDTO] = []
   var activeFeeds: [FeedDTO] { feeds.filter { $0.unsubscribedAt == nil } }
+  // reloadLocal includes a key, even for zero, only when local metadata covers the feed.
   private var unreadByFeed: [String: Int] = [:]
   var subscriptionFeeds: [FeedDTO] {
     activeFeeds.map { feed in
@@ -487,7 +488,7 @@ final class LibraryStore {
     guard session?.token == saved.token else { return }
     let generation = catalogGeneration
     let originalCounts = Dictionary(uniqueKeysWithValues: activeFeeds.compactMap { feed -> (String, Int)? in
-      guard feed.metadataIncomplete == true, let count = feed.unreadCount else { return nil }
+      guard unreadByFeed[feed.id] == nil, let count = feed.unreadCount else { return nil }
       return (feed.id, count)
     })
     let response: FolderReadReceipt = try await api.request(
@@ -519,8 +520,7 @@ final class LibraryStore {
           // The transaction identified this active feed, even if it had no article rows.
           updated[index].unreadCount = 0
           updated[index].metadataIncomplete = catalog.syncCursor == nil ? false : nil
-        } else if updated[index].metadataIncomplete == true, let oldCount = originalCounts[updated[index].id],
-          updated[index].unreadCount == oldCount {
+        } else if unreadByFeed[feed.id] == nil, let oldCount = originalCounts[feed.id], feed.unreadCount == oldCount {
           // Membership may have changed during the request. The pre-mutation count has also expired.
           updated[index].unreadCount = nil
         }

@@ -333,6 +333,58 @@ extension IncrementalSyncTests {
     #expect(store.subscriptionFeeds.first { $0.id == "added" }?.unreadCount == 1)
   }
 
+  @Test(arguments: [FolderReadScenario.legacy, .bulkRead], [false, true])
+  @MainActor func folderReadUsesCoverageOfPersistedCatalog(scenario: FolderReadScenario, hasCursor: Bool) async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("library.store")
+    let transport = FolderReceiptTransport(failingPage: 2, scenario: scenario)
+    let store = try makeStore(transport, container: diskContainer(url))
+    let context = store.container.mainContext
+    let feeds = Data("""
+      [{"id":"added","title":"Known","feedUrl":"/known","folderId":"test-folder","unreadCount":7},
+       {"id":"folder-feed","title":"Unknown","feedUrl":"/unknown","folderId":"test-folder"},
+       {"id":"complete","title":"Empty","feedUrl":"/empty","folderId":"test-folder","unreadCount":5,"metadataIncomplete":false},
+       {"id":"outside","title":"Outside","feedUrl":"/outside","unreadCount":9}]
+      """.utf8)
+    let folders = Data(#"[{"id":"test-folder","name":"Folder"}]"#.utf8)
+    for owner in ["owner", "other"] {
+      let catalog = CachedCatalog(owner: owner, feeds: feeds, folders: folders)
+      if owner == "owner", hasCursor { catalog.syncCursor = 1 }
+      context.insert(catalog)
+    }
+    let unread = ArticleDTO(id: "added-1", feedId: "added", title: "Story", url: "https://example.test/story",
+      readVersion: 0, starVersion: 0, laterVersion: 0, progressVersion: 0)
+    context.insert(try CachedArticle(owner: "owner", article: unread))
+    try context.save()
+    try store.reloadLocal()
+    func count(_ library: LibraryStore, _ id: String) throws -> Int? {
+      try #require(library.subscriptionFeeds.first { $0.id == id }).unreadCount
+    }
+    #expect(try count(store, "added") == (hasCursor ? 1 : 7))
+    #expect(try count(store, "folder-feed") == (hasCursor ? 0 : nil))
+    #expect(try count(store, "complete") == 0)
+    // Buffer the response and let the ordinary management operation consume it.
+    transport.folderResponse.continuation.yield(())
+    _ = try await ReaderServices(store: store, owner: "owner").subscription(["operation": "readFolder", "id": "test-folder"])
+    let expected: Int? = hasCursor || scenario == .bulkRead ? 0 : nil
+    let afterReceipt = try count(store, "added")
+    #expect(afterReceipt == expected)
+    let reopened = try makeStore(transport, container: diskContainer(url))
+    try reopened.reloadLocal()
+    let afterReopen = try count(reopened, "added")
+    #expect(afterReopen == expected)
+    #expect(try count(reopened, "folder-feed") == expected)
+    #expect(try count(reopened, "outside") == (hasCursor ? 0 : 9))
+    #expect(try count(reopened, "complete") == 0)
+    let complete = try #require(reopened.feeds.first { $0.id == "complete" })
+    #expect(complete.metadataIncomplete == false && complete.unreadCount == 5)
+    reopened.session = SavedSession(token: "other", account: Account(id: "other", name: "Other", email: "other@example.test"))
+    try reopened.reloadLocal()
+    #expect(try count(reopened, "added") == 7)
+    #expect(try count(reopened, "folder-feed") == nil)
+  }
+
   @Test(arguments: [FolderReadScenario.movedAway, .legacy]) @MainActor func unattestedFeedStillRepairs(scenario: FolderReadScenario) async throws {
     let transport = FolderReceiptTransport(failingPage: 2, scenario: scenario)
     let store = try await addInterruptedFeed(transport)
