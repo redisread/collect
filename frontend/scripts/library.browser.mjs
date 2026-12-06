@@ -20,7 +20,7 @@ before(async () => {
 });
 after(() => browser?.close());
 
-async function library(t, width = 1557) {
+async function library(t, width = 1557, expectedErrors = new Map()) {
   const mobile = width < 900;
   const context = await browser.newContext({ viewport: { width, height: mobile ? (width === 320 ? 700 : 844) : 841 }, locale: 'zh-CN',
     deviceScaleFactor: mobile ? 1 : 2, isMobile: mobile, hasTouch: mobile, serviceWorkers: screenshotDir ? 'allow' : 'block' });
@@ -29,8 +29,13 @@ async function library(t, width = 1557) {
   page.setDefaultTimeout(6000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
-  page.on('response', response => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
+  page.on('console', msg => {
+    const status = /Failed to load resource: the server responded with a status of (\d+)/.exec(msg.text());
+    if (msg.type() === 'error' && !(status && expectedErrors.get(msg.location().url) === Number(status[1]))) errors.push(msg.text());
+  });
+  page.on('response', response => {
+    if (response.status() >= 400 && expectedErrors.get(response.url()) !== response.status()) errors.push(`${response.status()} ${response.url()}`);
+  });
   t.after(() => assert.deepEqual(errors, []));
 
   const calls = await installFixture(context, origin);
@@ -290,6 +295,134 @@ regression('OPML reconciles row 20 before restoring the selected running job out
   await refreshed;
   assert.equal(feedReads, before + 1, 'the completed last summary triggers a catalogue refresh');
   assert.ok(await page.getByText(/^共 3 项/).isVisible(), 'the displaced running detail is still selected');
+  const labels = rows.slice(0, 20).map(row => `${row.fileName} · ${row.status === 'completed' ? '已完成' : '待确认'}`);
+  const history = page.getByRole('button', { name: /\.opml ·/ });
+  assert.deepEqual(await history.allTextContents(), labels, 'polling preserves all 20 server rows in order');
+  await button(labels[19]).click();
+  await page.getByText(/此任务没有新增订阅/).waitFor();
+  assert.deepEqual(await history.allTextContents(), labels, 'selecting row 20 does not move it');
+});
+
+const opmlRow = (id, status = 'preview') => ({ id, fileName: `${id}.opml`, status });
+const previews = n => Array.from({ length: n }, (_, i) => opmlRow(`preview-${i}`));
+async function concurrentImports(t, rows, { failures = [], status = 503, confirm } = {}) {
+  const jobs = `${origin}/api/opml/jobs`, unavailable = new Set();
+  const { page, button } = await library(t, 1557, new Map(failures.map(id => [`${jobs}/${id}`, status])));
+  const tab = name => page.getByRole('tab', { name, exact: true });
+  const reads = [], feeds = [];
+  const reply = (route, data) => route.fulfill({ json: { success: true, data } });
+  await page.route(jobs, route => reply(route, rows.slice(0, 20)));
+  await page.route(`${jobs}/*`, route => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-1);
+    reads.push(id);
+    if (unavailable.has(id)) return route.fulfill({ status, json: { error: '稍后再试' } });
+    const row = rows.find(row => row.id === id);
+    return reply(route, { ...row, total: 1, ready: Number(row.status === 'preview'), imported: Number(row.status === 'completed'), skipped: 0, failed: 0, items: [] });
+  });
+  if (confirm) await page.route(`${jobs}/*/confirm`, confirm);
+  await page.route(`${origin}/api/feeds`, route => {
+    const ids = rows.filter(row => row.status === 'completed').map(row => row.id);
+    feeds.push(ids);
+    return reply(route, ids.map(id => ({ id, title: id, feedUrl: `https://example.test/${id}`, folderId: null })));
+  });
+  await page.goto(`${origin}/#manage=feeds`);
+  await tab('OPML').click();
+  await page.getByText(/^共 1 项/).waitFor();
+  return { page, button, tab, reads, feeds, unavailable };
+}
+
+regression('OPML keeps healthy displaced jobs moving when other details repeatedly fail', async t => {
+  const selected = opmlRow('selected', 'running'), bad = opmlRow('bad', 'running'), good = opmlRow('good', 'running');
+  const rows = [selected, ...previews(17), bad, good];
+  const { page, button, tab, reads, feeds, unavailable } = await concurrentImports(t, rows, { failures: ['bad', 'selected'] });
+  const before = feeds.length;
+  rows.unshift(opmlRow('new-1'), opmlRow('new-2'));
+  unavailable.add('bad'); unavailable.add('selected');
+  await button('重新读取任务').waitFor();
+  assert.ok(reads.includes('good'), 'a 503 on the first displaced job must not skip the second');
+  const refreshed = page.waitForResponse(`${origin}/api/feeds`);
+  good.status = 'completed';
+  await refreshed;
+  assert.deepEqual(feeds.slice(before), [['good']], 'healthy jobs refresh even while selected detail is unavailable');
+  await button('重新读取任务').click();
+  await button('重新读取任务').waitFor();
+  const afterRetry = [...reads];
+  await page.waitForTimeout(2100);
+  assert.deepEqual(reads, afterRetry, 'persistent failures wait for manual retry once healthy jobs finish');
+  unavailable.clear();
+  bad.status = selected.status = 'completed';
+  await button('重新读取任务').click();
+  await page.getByText(/已新增 1 个订阅，订阅列表已刷新/).waitFor();
+  assert.equal(feeds.length, before + 2);
+  await tab('订阅').click();
+  await page.getByRole('checkbox', { name: '选择 good', exact: true }).waitFor();
+});
+
+regression('OPML stops a displaced batch on 401 without carrying its watches to the next account', async t => {
+  const rows = [...previews(18), opmlRow('first', 'running'), opmlRow('second', 'running')];
+  const { page, button, reads, feeds, unavailable } = await concurrentImports(t, rows, { failures: ['first'], status: 401 });
+  const before = feeds.length;
+  rows.unshift(opmlRow('newest', 'completed'), opmlRow('another'));
+  unavailable.add('first');
+  await page.getByRole('textbox', { name: '邮箱', exact: true }).fill('reader-b@example.test');
+  assert.deepEqual(reads, ['preview-0', 'first']);
+  assert.equal(feeds.length, before, 'no catalogue refresh after expiry');
+  rows.splice(0, rows.length, opmlRow('account-b'));
+  const signedIn = route => route.fulfill({ json: { user: { id: 'reader-b' } } });
+  await page.route(`${origin}/api/auth/sign-in/email`, signedIn);
+  await page.route(`${origin}/api/auth/get-session`, signedIn);
+  await page.locator('input[type="password"]').fill('local-preview');
+  await button('登录').click();
+  await button('确认导入').waitFor();
+  assert.deepEqual(reads, ['preview-0', 'first', 'account-b']);
+});
+
+regression('OPML retries a displaced selected job after its cached preview was confirmed elsewhere', async t => {
+  const a = opmlRow('A'), rows = [opmlRow('other', 'running'), ...previews(18), a];
+  const { page, button, feeds, unavailable } = await concurrentImports(t, rows, { failures: ['A'] });
+  await button('A.opml · 待确认').click();
+  await button('确认导入').waitFor();
+  const before = feeds.length;
+  a.status = 'running';
+  unavailable.add('A');
+  await button('重新读取任务').waitFor();
+  rows.unshift(opmlRow('newest'));
+  a.status = 'completed';
+  unavailable.clear();
+  await button('重新读取任务').click();
+  await page.getByText(/已新增 1 个订阅，订阅列表已刷新/).waitFor();
+  assert.deepEqual(feeds.slice(before), [['A']]);
+  assert.equal(await button('确认导入').count(), 0, 'do not restore the stale preview');
+});
+
+regression('OPML owns a displaced confirmation across unmount even if the POST outcome is unknown', async t => {
+  const a = opmlRow('A'), rows = [...previews(19), a];
+  const release = Promise.withResolvers();
+  let posts = 0;
+  const { page, button, tab, feeds } = await concurrentImports(t, rows, { confirm: async route => {
+    posts++;
+    await release.promise;
+    return route.fulfill({ json: { success: false, error: '确认响应不可用' } });
+  } });
+  await button('A.opml · 待确认').click();
+  const sent = page.waitForRequest(`${origin}/api/opml/jobs/A/confirm`);
+  await button('确认导入').click();
+  await sent;
+  const before = feeds.length;
+  await tab('订阅').click();
+  rows.unshift(opmlRow('newest'));
+  a.status = 'completed';
+  const settled = page.waitForResponse(`${origin}/api/opml/jobs/A/confirm`);
+  release.resolve();
+  await settled;
+  const refreshed = page.waitForResponse(`${origin}/api/feeds`);
+  await tab('OPML').click();
+  await refreshed;
+  await button('确认导入').waitFor();
+  await tab('订阅').click();
+  await page.getByRole('checkbox', { name: '选择 A', exact: true }).waitFor();
+  assert.equal(posts, 1);
+  assert.equal(feeds.length, before + 1);
 });
 
 function neverOpened(calls) {
