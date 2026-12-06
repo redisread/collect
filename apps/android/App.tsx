@@ -7,7 +7,7 @@ import type { ManageTab } from "../client/navigation";
 import { subscriptions } from "./subscriptions";
 import { Action } from "../client/Action";
 import { foreground, inputColors } from "../client/appearance";
-import type { Article, Feed, Folder } from "../client/api";
+import type { Article, Feed, Folder, SmartGroup } from "../client/api";
 
 type Row = Article & { starVersion: number; readVersion: number; offline?: boolean; pending?: boolean; progressPending?: boolean; removed?: boolean; conflict?: boolean };
 type Page = { articles: Row[]; next: string | null; offline?: boolean; pending: boolean; progressPending?: boolean };
@@ -41,8 +41,14 @@ function App() {
   const next = signal<string | null>(null);
   const feeds = signal<Feed[]>([]);
   const folders = signal<Folder[]>([]);
+  const smartGroups = signal<SmartGroup[]>([]);
   const selectedFeedId = signal("");
   const selectedFolderId = signal<string | null>(null);
+  const selectedGroupId = signal("");
+  const groupPage = signal(0);
+  const groupTotal = signal(0);
+  const groupError = signal("");
+  const groupDirectoryError = signal("");
   const directoryOpen = signal(false);
   const collapsedFolders = signal(new Set<string>());
   const directorySections = computed(() => [...folders(), {id: "", name: "未分类"}].map(folder => ({
@@ -81,8 +87,14 @@ function App() {
   function clearDirectory() {
     feeds.set([]);
     folders.set([]);
+    smartGroups.set([]);
     selectedFeedId.set("");
     selectedFolderId.set(null);
+    selectedGroupId.set("");
+    groupPage.set(0);
+    groupTotal.set(0);
+    groupError.set("");
+    groupDirectoryError.set("");
     directoryOpen.set(false);
     collapsedFolders.set(new Set());
   }
@@ -122,6 +134,73 @@ function App() {
     pending.set(page.pending);
     progressPending.set(!!page.progressPending);
     if ((page.pending || page.progressPending) && !page.offline) await sync();
+  }
+
+  async function refreshSmartGroups(): Promise<boolean> {
+    let items: SmartGroup[];
+    try {
+      const result = await call<Collection<SmartGroup>>("smartGroups");
+      items = result.data;
+      groupDirectoryError.set("");
+    } catch (error) {
+      groupDirectoryError.set(error instanceof Error ? error.message : "智能分组加载失败，请重试");
+      throw error;
+    }
+    smartGroups.set(items);
+    const selected = selectedGroupId();
+    if (!selected || items.some(group => group.id === selected)) return false;
+    selectedGroupId.set("");
+    groupPage.set(0);
+    groupTotal.set(0);
+    groupError.set("");
+    rows.set([]);
+    next.set(null);
+    offlinePage.set(false);
+    message.set("此智能分组已删除，已返回全部文章");
+    return true;
+  }
+
+  async function loadSmartGroup(groupId = selectedGroupId(), pageNumber = 1) {
+    if (!groupId) return;
+    groupError.set("");
+    try {
+      const result = await call<{articles: Row[]; total: number; page: number; pageSize: number}>(
+        "smartGroupArticles", {groupId, page: pageNumber},
+      );
+      if (selectedGroupId() !== groupId) return;
+      rows.set(pageNumber === 1 ? result.articles : [...new Map([...rows(), ...result.articles].map(row => [row.id, row])).values()]);
+      groupPage.set(pageNumber);
+      groupTotal.set(result.total);
+      next.set(null);
+      offlinePage.set(false);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "智能分组加载失败，请重试";
+      groupError.set(detail);
+      message.set(detail);
+      throw error;
+    }
+  }
+
+  function selectSmartGroup(groupId: string) {
+    void run(async () => {
+      selectedFeedId.set("");
+      selectedFolderId.set(null);
+      selectedGroupId.set(groupId);
+      rows.set([]);
+      next.set(null);
+      groupPage.set(0);
+      groupTotal.set(0);
+      groupError.set("");
+      offlinePage.set(false);
+      message.set("");
+      directoryOpen.set(false);
+      await loadSmartGroup(groupId, 1);
+    });
+  }
+
+  async function loadMoreSmartGroup() {
+    if (busy() || groupError() || !selectedGroupId() || rows().length >= groupTotal()) return;
+    await run(() => loadSmartGroup(selectedGroupId(), groupPage() + 1));
   }
 
   function rangeLabel() {
@@ -255,6 +334,13 @@ function App() {
   }
 
   async function refreshList() {
+    let removedGroup = false;
+    try { removedGroup = await refreshSmartGroups(); } catch {}
+    if (selectedGroupId()) {
+      await loadSmartGroup(selectedGroupId(), 1);
+      return;
+    }
+    if (removedGroup) { await load(); return; }
     // The article cache remains useful when this account has never opened the
     // subscription directory. Keep the last known directory and still attempt
     // the selected article scope if refreshing its metadata is unavailable.
@@ -267,10 +353,12 @@ function App() {
   function toggleDirectory() {
     if (directoryOpen()) { directoryOpen.set(false); return; }
     void run(async () => {
+      let removedGroup = false;
+      try { removedGroup = await refreshSmartGroups(); } catch {}
       const removedFolder = await loadDirectory();
-      if (removedFolder) {
+      if (removedGroup || removedFolder) {
         await load();
-        message.set("此文件夹已不存在，已返回全部文章");
+        if (removedFolder) message.set("此文件夹已不存在，已返回全部文章");
       }
     });
   }
@@ -280,6 +368,8 @@ function App() {
       changeSearchRange();
       selectedFeedId.set(feedId);
       selectedFolderId.set(null);
+      selectedGroupId.set("");
+      groupPage.set(0); groupTotal.set(0); groupError.set("");
       rows.set([]);
       next.set(null);
       offlinePage.set(false);
@@ -293,6 +383,8 @@ function App() {
     void run(async () => {
       changeSearchRange();
       selectedFeedId.set("");
+      selectedGroupId.set("");
+      groupPage.set(0); groupTotal.set(0); groupError.set("");
       selectedFolderId.set(folderId);
       rows.set([]);
       next.set(null);
@@ -305,7 +397,10 @@ function App() {
 
   function showAllArticles() {
     changeSearchRange();
-    if (selectedFeedId() || selectedFolderId() !== null) selectFeed("");
+    const hadSelection = !!selectedGroupId() || !!selectedFeedId() || selectedFolderId() !== null;
+    selectedGroupId.set("");
+    groupPage.set(0); groupTotal.set(0); groupError.set("");
+    if (hadSelection) selectFeed("");
   }
 
   function toggleFolder(id: string) {
@@ -351,7 +446,10 @@ function App() {
 
   void run(async () => {
     signedIn.set((await call<{signedIn: boolean}>("session")).signedIn);
-    if (signedIn()) await load();
+    if (signedIn()) {
+      try { await refreshSmartGroups(); } catch {}
+      await load();
+    }
   });
 
   return <View style={{flex: 1, padding: 16, gap: 12}}>
@@ -381,7 +479,7 @@ function App() {
       <Text style={{fontSize: 28, fontWeight: "bold", color: foreground()}}>文章</Text>
       <View style={{flexDirection: "row", flexWrap: "wrap", gap: 8}}>
         <Action label="管理订阅" onPress={() => { if (!busy()) { tab.set("feeds"); managing.set(true); } }}/>
-        <Action label="订阅目录" expanded={directoryOpen()} onPress={toggleDirectory}/>
+        <Action label="订阅与智能分组" expanded={directoryOpen()} onPress={toggleDirectory}/>
         <Action label="搜索文章" expanded={searchOpen()} onPress={openSearch}/>
         <Action label="刷新" onPress={() => void run(refreshList)}/>
         <Action label="退出登录" onPress={() => void run(async () => { try { await call("logout"); } finally { reset(); } })}/>
@@ -405,7 +503,13 @@ function App() {
       </If>
       <If when={directoryOpen()}>
         <Scroll style={{maxHeight: 240}}>
-          <Action primary={!selectedFeedId() && selectedFolderId() === null} label="全部文章" onPress={showAllArticles}/>
+          <If when={!!groupDirectoryError()}><Text style={{color: foreground()}}>{groupDirectoryError()}</Text></If>
+          <Action label="刷新智能分组" onPress={() => void run(async () => { await refreshSmartGroups(); })}/>
+          <Action primary={!selectedGroupId() && !selectedFeedId() && selectedFolderId() === null} label="全部文章" onPress={showAllArticles}/>
+          <If when={smartGroups().length > 0}><Text style={{color: foreground(), fontWeight: "bold", paddingVertical: 6}}>智能分组</Text></If>
+          <Each of={smartGroups()} key={group => group.id}>{group =>
+            <Action primary={selectedGroupId() === group().id} label={group().name} onPress={() => selectSmartGroup(group().id)}/>
+          }</Each>
           <Each of={directorySections()} key={folder => (folder.id || "uncategorized") + (folder.collapsed ? ":collapsed" : ":expanded")}>{folder => {
             const folderId = folder().id;
             const collapsed = folder().collapsed;
@@ -426,15 +530,25 @@ function App() {
           }}</Each>
         </Scroll>
       </If>
-      <Text style={{color: foreground()}}>{selectedFolderId() === "" ? "未分类" : selectedFolderId() !== null ? folders().find(folder => folder.id === selectedFolderId())?.name ?? "文件夹信息不可用" : selectedFeedId() ? feeds().find(feed => feed.id === selectedFeedId())?.title ?? "订阅文章" : "全部文章"}</Text>
+      <Text style={{color: foreground()}}>{selectedGroupId() ? smartGroups().find(group => group.id === selectedGroupId())?.name ?? "智能分组" : selectedFolderId() === "" ? "未分类" : selectedFolderId() !== null ? folders().find(folder => folder.id === selectedFolderId())?.name ?? "文件夹信息不可用" : selectedFeedId() ? feeds().find(feed => feed.id === selectedFeedId())?.title ?? "订阅文章" : "全部文章"}</Text>
+      <If when={!!selectedGroupId()}><Text style={{color: foreground()}}>{groupTotal()} 篇</Text></If>
+      <If when={!!groupError()}>
+        <Action label="重试加载智能分组" onPress={() => void run(() => loadSmartGroup(selectedGroupId(), Math.max(1, groupPage() + 1)))}/>
+        <Action label="刷新智能分组" onPress={() => void run(async () => {
+          const removed = await refreshSmartGroups();
+          if (removed) await load();
+          else if (selectedGroupId()) await loadSmartGroup(selectedGroupId(), 1);
+        })}/>
+      </If>
       <Scroll style={{flex: 1}}>
         <Each of={searchOpen() ? searchRows() : rows()} key={a => a.id}>{a =>
           <ArticleRow article={a()} onRef={() => {}} onOpen={() => void run(async () => current.set(await call<Row>("article", {id: a().id})))}
             onFlag={field => void run(() => change(a(), field))}/>
         }</Each>
         <If when={!searchOpen() && rows().length === 0 && offlinePage()}><Text style={{color: foreground()}}>此订阅没有可用的离线文章</Text></If>
-        <If when={!searchOpen() && rows().length === 0 && !offlinePage()}><Text style={{color: foreground()}}>暂无文章</Text></If>
-        <If when={!searchOpen() && !!next()}><Action label="加载更多" onPress={() => void run(() => load(next()!, selectedFeedId(), selectedFolderId()))}/></If>
+        <If when={!searchOpen() && rows().length === 0 && !offlinePage() && !groupError()}><Text style={{color: foreground()}}>暂无文章</Text></If>
+        <If when={!searchOpen() && selectedGroupId() && rows().length < groupTotal() && !groupError()}><Action label="加载更多" onPress={loadMoreSmartGroup}/></If>
+        <If when={!searchOpen() && !selectedGroupId() && !!next()}><Action label="加载更多" onPress={() => void run(() => load(next()!, selectedFeedId(), selectedFolderId()))}/></If>
         <If when={searchOpen() && searchReloading()}><Text accessibilityLiveRegion="polite" style={{color: foreground()}}>正在恢复搜索结果…</Text></If>
         <If when={searchOpen() && searchNeedsReload() && !searchReloading()}>
           <Action label="重试恢复搜索结果" onPress={() => void reloadSearchResults()}/>

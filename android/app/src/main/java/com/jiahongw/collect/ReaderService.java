@@ -62,6 +62,23 @@ final class ReaderService {
                 catch (IOException unavailable) { /* Offline reads use the last confirmed library. */ }
             }
             if (action.equals("subscription")) return subscription(library, token, args);
+            if (action.equals("smartGroups")) {
+                JSONObject response = request("GET", "/api/smart-folders", token, null);
+                return new JSONObject().put("success", true).put("data", response.getJSONArray("data"));
+            }
+            if (action.equals("smartGroupArticles")) {
+                String groupId = args.optString("groupId");
+                if (groupId.isEmpty() || groupId.equals(".") || groupId.equals("..")) throw new Failure("无效的智能分组");
+                int page = Math.max(1, args.optInt("page", 1));
+                String path = "/api/smart-folders/" + Uri.encode(groupId)
+                        + "/articles?page=" + page + "&pageSize=30&view=compact&includeVersions=true";
+                try {
+                    return request("GET", path, token, null).getJSONObject("data");
+                } catch (Failure missing) {
+                    if (missing.status == 404) throw new Failure(404, "智能分组已删除，请刷新分组", null);
+                    throw missing;
+                }
+            }
             if (action.equals("sync")) {
                 boolean serverResponded = false;
                 boolean unavailable = false;
