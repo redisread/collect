@@ -63,12 +63,15 @@ final class ReaderService {
             }
             if (action.equals("subscription")) return subscription(library, token, args);
             if (action.equals("sync")) {
+                boolean serverResponded = false;
+                boolean unavailable = false;
                 JSONArray updates = new JSONArray();
                 for (String id : library.pending()) {
                     try {
                         JSONObject row = sendFavorite(library, id, token);
                         updates.put(row);
-                    } catch (IOException offline) { break; }
+                        serverResponded = true;
+                    } catch (IOException offline) { unavailable = true; break; }
                 }
                 JSONArray progress = new JSONArray();
                 for (String id : library.pendingProgress()) {
@@ -76,17 +79,25 @@ final class ReaderService {
                     if (intent == null) continue;
                     try {
                         JSONObject row = sendProgress(library, id, token, intent);
+                        serverResponded = true;
                         if (row != null) progress.put(row);
                     } catch (Failure missing) {
                         if (missing.status != 404) throw missing;
+                        serverResponded = true;
                         // A deleted article cannot accept progress. Retire only the
                         // revision we attempted, then keep syncing later articles.
                         library.reconcileProgress(id, intent.revision, null);
-                    } catch (IOException unavailable) { break; }
+                        progress.put(new JSONObject().put("id", id).put("removed", true));
+                    } catch (IOException offline) { unavailable = true; break; }
                 }
                 return new JSONObject().put("rows", updates).put("progress", progress)
                         .put("pending", !library.pending().isEmpty())
-                        .put("progressPending", !library.pendingProgress().isEmpty());
+                        .put("progressPending", !library.pendingProgress().isEmpty())
+                        // A completed sync has to reach the service for all queued
+                        // edits. Transient 408/429/5xx are surfaced as IOException,
+                        // so they must not clear the offline state just because this
+                        // method returned normally with the remaining queue intact.
+                        .put("syncConfirmed", serverResponded && !unavailable);
             }
             if (action.equals("articles")) {
                 String after = args.optString("after");
