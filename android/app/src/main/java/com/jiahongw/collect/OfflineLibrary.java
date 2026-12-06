@@ -144,7 +144,7 @@ final class OfflineLibrary implements AutoCloseable {
 
     // Online cursors may point at evicted pages. Rebuild a keyset over the rows
     // actually on disk, including opened articles whose original page was evicted.
-    JSONObject cachedPage(String after) throws JSONException {
+    JSONObject cachedPage(String after, String feedId) throws JSONException {
         List<String> pages = ids("SELECT id FROM documents WHERE kind='page' ORDER BY rowid");
         List<String> bodies = ids("SELECT id FROM documents WHERE kind='article'");
         if (pages.isEmpty() && bodies.isEmpty()) return null;
@@ -153,17 +153,20 @@ final class OfflineLibrary implements AutoCloseable {
             JSONArray articles = read("page", cursor).getJSONArray("articles");
             for (int i = 0; i < articles.length(); i++) {
                 JSONObject row = articles.getJSONObject(i);
+                if (!feedId.isEmpty() && !feedId.equals(row.optString("feedId"))) continue;
                 rows.put(row.getString("id"), row);
             }
         }
         for (String id : bodies) {
             if (rows.containsKey(id)) continue;
             JSONObject item = read("article", id);
+            if (!feedId.isEmpty() && !feedId.equals(item.optString("feedId"))) continue;
             item.remove("content");
             item.remove("contentText");
             item.remove("images");
             rows.put(id, item);
         }
+        if (rows.isEmpty()) return null;
         JSONArray page = new JSONArray();
         Object next = JSONObject.NULL;
         for (JSONObject row : rows.tailMap(after, false).values()) {

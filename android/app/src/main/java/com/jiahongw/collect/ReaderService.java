@@ -101,7 +101,11 @@ final class ReaderService {
             }
             if (action.equals("articles")) {
                 String after = args.optString("after");
-                JSONObject page = fetchCached(library, "page", after, "/api/native/articles?after=" + Uri.encode(after), token);
+                String feedId = args.optString("feedId");
+                String cacheKey = (feedId.isEmpty() ? "all:" : "feed:" + feedId + ":") + after;
+                String path = "/api/native/articles?after=" + Uri.encode(after);
+                if (!feedId.isEmpty()) path += "&feedId=" + Uri.encode(feedId);
+                JSONObject page = fetchCached(library, "page", cacheKey, path, token, feedId, after);
                 return library.pageWithLocalEdits(page);
             }
             String id = args.getString("id");
@@ -231,10 +235,18 @@ final class ReaderService {
     }
 
     private JSONObject fetchCached(OfflineLibrary library, String kind, String id, String path, String token) throws Exception {
+        return fetchCached(library, kind, id, path, token, "");
+    }
+
+    private JSONObject fetchCached(OfflineLibrary library, String kind, String id, String path, String token, String feedId) throws Exception {
+        return fetchCached(library, kind, id, path, token, feedId, id);
+    }
+
+    private JSONObject fetchCached(OfflineLibrary library, String kind, String id, String path, String token, String feedId, String after) throws Exception {
         JSONObject fresh;
         try { fresh = request("GET", path, token, null).getJSONObject("data"); }
         catch (IOException offline) {
-            JSONObject cached = kind.equals("page") ? library.cachedPage(id) : library.read(kind, id);
+            JSONObject cached = kind.equals("page") ? library.cachedPage(after, feedId) : library.read(kind, id);
             if (cached == null) throw new Failure(kind.equals("article") ? "这篇正文尚未缓存，请联网打开" : "尚无离线列表，请联网刷新");
             return cached.put("offline", true);
         }
