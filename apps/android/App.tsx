@@ -1,4 +1,4 @@
-import { cleanup, host, mount, signal, Scroll, Text, View, type ScrollRef } from "nsh";
+import { cleanup, computed, host, mount, signal, Scroll, Text, View, type ScrollRef } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import { Input, TextView } from "nsh/base";
 import { ArticleRow } from "../client/ArticleRow";
@@ -7,10 +7,11 @@ import type { ManageTab } from "../client/navigation";
 import { subscriptions } from "./subscriptions";
 import { Action } from "../client/Action";
 import { foreground, inputColors } from "../client/appearance";
-import type { Article } from "../client/api";
+import type { Article, Feed, Folder } from "../client/api";
 
 type Row = Article & { starVersion: number; readVersion: number; offline?: boolean; pending?: boolean; progressPending?: boolean; removed?: boolean; conflict?: boolean };
 type Page = { articles: Row[]; next: string | null; offline?: boolean; pending: boolean; progressPending?: boolean };
+type Collection<T> = { success: boolean; data: T[] };
 
 async function call<T>(name: string, args = {}): Promise<T> {
   return JSON.parse(await host.call<string>(name, args));
@@ -27,6 +28,16 @@ function App() {
   const rows = signal<Row[]>([]);
   const current = signal<Row | null>(null);
   const next = signal<string | null>(null);
+  const feeds = signal<Feed[]>([]);
+  const folders = signal<Folder[]>([]);
+  const selectedFeedId = signal("");
+  const directoryOpen = signal(false);
+  const collapsedFolders = signal(new Set<string>());
+  const directorySections = computed(() => [...folders(), {id: "", name: "未分类"}].map(folder => ({
+    ...folder,
+    collapsed: collapsedFolders().has(folder.id),
+    feeds: feeds().filter(feed => (feed.folderId ?? "") === folder.id),
+  })));
 
   const pending = signal(false);
   const progressPending = signal(false);
@@ -55,6 +66,14 @@ function App() {
     void run(() => load());
   }
 
+  function clearDirectory() {
+    feeds.set([]);
+    folders.set([]);
+    selectedFeedId.set("");
+    directoryOpen.set(false);
+    collapsedFolders.set(new Set());
+  }
+
   function reset() {
     managing.set(false);
     signedIn.set(false);
@@ -64,6 +83,7 @@ function App() {
     offlinePage.set(false);
     rows.set([]);
     next.set(null);
+    clearDirectory();
     email.set("");
     password.set("");
   }
@@ -79,14 +99,51 @@ function App() {
     } finally { busy.set(false); }
   }
 
-  async function load(after = "") {
-    const page = await call<Page>("articles", {after});
+  async function load(after = "", feedId = selectedFeedId()) {
+    const page = await call<Page>("articles", {after, feedId});
     rows.set(after ? [...rows(), ...page.articles] : page.articles);
     next.set(page.next);
     offlinePage.set(!!page.offline);
     pending.set(page.pending);
     progressPending.set(!!page.progressPending);
     if ((page.pending || page.progressPending) && !page.offline) await sync();
+  }
+
+  async function loadDirectory() {
+    const [feedList, folderList] = await Promise.all([
+      call<Collection<Feed>>("subscription", {operation: "feeds"}),
+      call<Collection<Folder>>("subscription", {operation: "folders"}),
+    ]);
+    feeds.set(feedList.data.filter(feed => !feed.unsubscribedAt));
+    folders.set(folderList.data);
+    directoryOpen.set(true);
+  }
+
+  function toggleDirectory() {
+    if (directoryOpen()) { directoryOpen.set(false); return; }
+    void run(loadDirectory);
+  }
+
+  function selectFeed(feedId: string) {
+    void run(async () => {
+      selectedFeedId.set(feedId);
+      rows.set([]);
+      next.set(null);
+      offlinePage.set(false);
+      message.set("");
+      directoryOpen.set(false);
+      await load("", feedId);
+    });
+  }
+
+  function showAllArticles() {
+    if (selectedFeedId()) selectFeed("");
+  }
+
+  function toggleFolder(id: string) {
+    const next = new Set(collapsedFolders());
+    if (next.has(id)) next.delete(id); else next.add(id);
+    collapsedFolders.set(next);
   }
 
   async function change(row: Row, field: "isRead" | "isStarred") {
@@ -153,15 +210,38 @@ function App() {
       <Text style={{fontSize: 28, fontWeight: "bold", color: foreground()}}>文章</Text>
       <View style={{flexDirection: "row", gap: 8}}>
         <Action label="管理订阅" onPress={() => { if (!busy()) { tab.set("feeds"); managing.set(true); } }}/>
+        <Action label="订阅目录" expanded={directoryOpen()} onPress={toggleDirectory}/>
         <Action label="刷新" onPress={() => void run(() => load())}/>
         <Action label="退出登录" onPress={() => void run(async () => { try { await call("logout"); } finally { reset(); } })}/>
       </View>
+      <If when={directoryOpen()}>
+        <Scroll style={{maxHeight: 240}}>
+          <Action primary={!selectedFeedId()} label="全部文章" onPress={showAllArticles}/>
+          <Each of={directorySections()} key={folder => (folder.id || "uncategorized") + (folder.collapsed ? ":collapsed" : ":expanded")}>{folder => {
+            const folderId = folder().id;
+            const collapsed = folder().collapsed;
+            return <View style={{gap: 4, paddingVertical: 4}}>
+              <Action label={(collapsed ? "展开 " : "折叠 ") + (folder().name || "未分类")}
+                expanded={!collapsed} onPress={() => toggleFolder(folderId)}/>
+              <If when={!collapsed}>
+                <Each of={folder().feeds} key={feed => feed.id}>{feed =>
+                  <Action primary={selectedFeedId() === feed().id} label={feed().title}
+                    onPress={() => selectFeed(feed().id)}/>
+                }</Each>
+              </If>
+            </View>;
+          }}</Each>
+        </Scroll>
+      </If>
+      <Text style={{color: foreground()}}>{selectedFeedId() ? feeds().find(feed => feed.id === selectedFeedId())?.title ?? "订阅文章" : "全部文章"}</Text>
       <Scroll style={{flex: 1}}>
         <Each of={rows()} key={a => a.id}>{a =>
           <ArticleRow article={a()} onRef={() => {}} onOpen={() => void run(async () => current.set(await call<Row>("article", {id: a().id})))}
             onFlag={field => void run(() => change(a(), field))}/>
         }</Each>
-        <If when={!!next()}><Action label="加载更多" onPress={() => void run(() => load(next()!))}/></If>
+        <If when={rows().length === 0 && offlinePage()}><Text style={{color: foreground()}}>此订阅没有可用的离线文章</Text></If>
+        <If when={rows().length === 0 && !offlinePage()}><Text style={{color: foreground()}}>暂无文章</Text></If>
+        <If when={!!next()}><Action label="加载更多" onPress={() => void run(() => load(next()!, selectedFeedId()))}/></If>
       </Scroll>
     </If>
     <If when={!!current()}>
