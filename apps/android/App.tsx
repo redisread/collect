@@ -11,7 +11,7 @@ import type { Article, Feed, Folder } from "../client/api";
 
 type Row = Article & { starVersion: number; readVersion: number; offline?: boolean; pending?: boolean; progressPending?: boolean; removed?: boolean; conflict?: boolean };
 type Page = { articles: Row[]; next: string | null; offline?: boolean; pending: boolean; progressPending?: boolean };
-type Collection<T> = { success: boolean; data: T[] };
+type Collection<T> = { success: boolean; data: T[]; offline?: boolean };
 
 async function call<T>(name: string, args = {}): Promise<T> {
   return JSON.parse(await host.call<string>(name, args));
@@ -112,7 +112,7 @@ function App() {
     if ((page.pending || page.progressPending) && !page.offline) await sync();
   }
 
-  async function loadDirectory(open = true) {
+  async function loadDirectory(open = true): Promise<boolean> {
     const [feedList, folderList] = await Promise.all([
       call<Collection<Feed>>("subscription", {operation: "feeds"}),
       call<Collection<Folder>>("subscription", {operation: "folders"}),
@@ -120,19 +120,41 @@ function App() {
     feeds.set(feedList.data.filter(feed => !feed.unsubscribedAt));
     folders.set(folderList.data);
     if (open) directoryOpen.set(true);
+    const selectedFolder = selectedFolderId();
+    const folderMissing = selectedFolder !== null && selectedFolder !== ""
+      && !folderList.data.some(folder => folder.id === selectedFolder);
+    if (!folderMissing) return false;
+    if (feedList.offline || folderList.offline) {
+      message.set("文件夹信息未确认，已保留当前筛选");
+      return false;
+    }
+    selectedFolderId.set(null);
+    selectedFeedId.set("");
+    rows.set([]);
+    next.set(null);
+    offlinePage.set(false);
+    return true;
   }
 
   async function refreshList() {
     // The article cache remains useful when this account has never opened the
     // subscription directory. Keep the last known directory and still attempt
     // the selected article scope if refreshing its metadata is unavailable.
-    try { await loadDirectory(false); } catch {}
+    let removedFolder = false;
+    try { removedFolder = await loadDirectory(false); } catch {}
     await load();
+    if (removedFolder) message.set("此文件夹已不存在，已返回全部文章");
   }
 
   function toggleDirectory() {
     if (directoryOpen()) { directoryOpen.set(false); return; }
-    void run(loadDirectory);
+    void run(async () => {
+      const removedFolder = await loadDirectory();
+      if (removedFolder) {
+        await load();
+        message.set("此文件夹已不存在，已返回全部文章");
+      }
+    });
   }
 
   function selectFeed(feedId: string) {
@@ -262,7 +284,7 @@ function App() {
           }}</Each>
         </Scroll>
       </If>
-      <Text style={{color: foreground()}}>{selectedFolderId() !== null ? folders().find(folder => folder.id === selectedFolderId())?.name || "未分类" : selectedFeedId() ? feeds().find(feed => feed.id === selectedFeedId())?.title ?? "订阅文章" : "全部文章"}</Text>
+      <Text style={{color: foreground()}}>{selectedFolderId() === "" ? "未分类" : selectedFolderId() !== null ? folders().find(folder => folder.id === selectedFolderId())?.name ?? "文件夹信息不可用" : selectedFeedId() ? feeds().find(feed => feed.id === selectedFeedId())?.title ?? "订阅文章" : "全部文章"}</Text>
       <Scroll style={{flex: 1}}>
         <Each of={rows()} key={a => a.id}>{a =>
           <ArticleRow article={a()} onRef={() => {}} onOpen={() => void run(async () => current.set(await call<Row>("article", {id: a().id})))}

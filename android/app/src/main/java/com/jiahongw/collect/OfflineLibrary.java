@@ -230,6 +230,7 @@ final class OfflineLibrary implements AutoCloseable {
         for (int i = 0; i < feedRows.length(); i++) {
             JSONObject feed = feedRows.getJSONObject(i);
             if (feed.has("unsubscribedAt") && !feed.isNull("unsubscribedAt")) continue;
+            if (!feed.has("folderId")) continue;
             String memberFolderId = feed.isNull("folderId") ? "" : feed.optString("folderId");
             if (folderId.equals(memberFolderId)) memberIds.add(feed.optString("id"));
         }

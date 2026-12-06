@@ -187,7 +187,7 @@ final class ReaderService {
             } catch (IOException unavailable) {
                 JSONObject cached = library.read("subscriptions", operation);
                 if (cached == null) throw new Failure("订阅列表尚未缓存，请联网刷新");
-                return cached;
+                return cached.put("offline", true);
             }
         }
         String path;
